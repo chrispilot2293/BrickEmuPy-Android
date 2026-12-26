@@ -91,6 +91,10 @@ data class EmulatorUiState(
     val activeVdpName: String? = null,
     val linkedPeerGame: BrickGameEntry? = null,
     val linkedPeerScene: BrickSvgScene? = null,
+    val prefsLoaded: Boolean = false,
+    val romPackDownloadInProgress: Boolean = false,
+    val romPackDownloadPercent: Int = 0,
+    val romPackDownloadStatus: String = "",
     val prefs: AppPreferencesState = AppPreferencesState()
 ) {
     val activeControlProfile: GameControlProfile?
@@ -166,7 +170,12 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
                 audioEngine.setMuted(prefs.audioMuted)
                 audioEngine.setVolume(prefs.audioVolume)
                 attentionDetector.setEnabled(prefs.attentionCallNotifications)
-                _uiState.update { it.copy(prefs = prefs) }
+                val active = _uiState.value.activeGame
+                if (active != null && active.isMonochromeT7 && isColorSessionActive) {
+                    val st = prefs.lcdStyleFor(active.id)
+                    colorSession.setLcdPalette(st.activePixelColor.toInt(), st.reflectorColor.toInt())
+                }
+                _uiState.update { it.copy(prefs = prefs, prefsLoaded = true) }
             }
         }
 
@@ -1569,6 +1578,155 @@ class EmulatorViewModel(application: Application) : AndroidViewModel(application
         override fun onClockSyncResult(success: Boolean, message: String) {}
         override fun onError(message: String) {
             _uiState.update { it.copy(errorMessage = "Linked device error: $message") }
+        }
+    }
+
+    fun setSmartTouchMask(mask: Int) {
+        if (_uiState.value.isPaused || _uiState.value.isStopped || !isColorSessionActive) return
+        colorSession.setTouchState(mask)
+    }
+
+    fun setPeerSmartTouchMask(mask: Int) {
+        if (_uiState.value.isPaused || _uiState.value.isStopped || !isPeerColorSessionActive) return
+        peerColorSession.setTouchState(mask)
+    }
+
+    fun triggerDialZoomStep(direction: Int) {
+        if (_uiState.value.isPaused || _uiState.value.isStopped || !isColorSessionActive) return
+        colorSession.triggerDialZoomStep(direction)
+        triggerHaptic(_uiState.value.prefs.globalControls.hapticStrength)
+    }
+
+    fun triggerPeerDialZoomStep(direction: Int) {
+        if (_uiState.value.isPaused || _uiState.value.isStopped || !isPeerColorSessionActive) return
+        peerColorSession.triggerDialZoomStep(direction)
+        triggerHaptic(_uiState.value.prefs.globalControls.hapticStrength)
+    }
+
+    // --- Onboarding Wizard & Archive.org ROM Pack ---
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            settingsStore.setOnboardingCompleted(true)
+            val current = _uiState.value.activeGame
+            if (current == null || !current.isPlayable) {
+                openGameById(GameRepository.ID_P1_JP)
+            }
+        }
+    }
+
+    fun reopenOnboarding() {
+        viewModelScope.launch {
+            settingsStore.setOnboardingCompleted(false)
+        }
+    }
+
+    fun downloadArchiveRomPack(completeOnboardingAfter: Boolean = false) {
+        if (_uiState.value.romPackDownloadInProgress) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    romPackDownloadInProgress = true,
+                    romPackDownloadPercent = 1,
+                    romPackDownloadStatus = "Starting download from Archive.org…"
+                )
+            }
+            try {
+                val result = repository.downloadAndInstallArchiveRomPack { pct, msg ->
+                    _uiState.update {
+                        it.copy(
+                            romPackDownloadPercent = pct,
+                            romPackDownloadStatus = msg
+                        )
+                    }
+                }
+                settingsStore.setRomOverrides(result.matchedOverrides)
+                if (completeOnboardingAfter) {
+                    settingsStore.setOnboardingCompleted(true)
+                }
+                val updatedPrefs = settingsStore.stateFlow.first()
+                val updatedCatalog = repository.loadCatalog(updatedPrefs)
+                _uiState.update {
+                    it.copy(
+                        catalog = updatedCatalog,
+                        romPackDownloadInProgress = false,
+                        romPackDownloadPercent = 100,
+                        romPackDownloadStatus = "",
+                        statusMessage = "Installed ${result.extractedFilesCount} ROMs across ${result.matchedDevicesCount} Tamagotchi devices!"
+                    )
+                }
+                // Auto-boot Tamagotchi P1 JP (or reload active game if it was waiting for a ROM)
+                val targetGameId = if (completeOnboardingAfter) {
+                    updatedCatalog.firstOrNull { it.id == GameRepository.ID_P1_JP }?.id
+                        ?: updatedCatalog.firstOrNull { it.isPlayable }?.id
+                } else {
+                    val activeId = _uiState.value.activeGame?.id
+                    if (_uiState.value.missingRomPrompt != null && activeId != null) activeId else null
+                }
+                if (targetGameId != null) {
+                    openGameById(targetGameId)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        romPackDownloadInProgress = false,
+                        romPackDownloadStatus = "",
+                        statusMessage = "ROM pack download failed: ${e.message ?: "Check internet connection"}"
+                    )
+                }
+            }
+        }
+    }
+
+    // --- Export / Import Save States & Saves Backup (.zip) ---
+    fun exportSaveBackup(targetUri: Uri) {
+        viewModelScope.launch {
+            try {
+                // Flush active emulator state before exporting so the backup has the freshest progress!
+                val active = _uiState.value.activeGame
+                if (active != null && !_uiState.value.isStopped) {
+                    withContext(Dispatchers.IO) {
+                        exportCurrentStateBytes()?.let { repository.saveStateBytes(active.id, it) }
+                    }
+                }
+                val prefs = _uiState.value.prefs
+                val count = repository.exportAllSavesZip(targetUri, prefs)
+                _uiState.update {
+                    it.copy(statusMessage = "Exported save backup ($count files) successfully")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(statusMessage = "Save export failed: ${e.message ?: "Unable to write backup"}")
+                }
+            }
+        }
+    }
+
+    fun importSaveBackup(sourceUri: Uri) {
+        viewModelScope.launch {
+            try {
+                val res = repository.importAllSavesZip(sourceUri)
+                if (res.restoredCustomSessions.isNotEmpty()) {
+                    settingsStore.mergeCustomSessions(res.restoredCustomSessions)
+                }
+                val updatedPrefs = settingsStore.stateFlow.first()
+                val updatedCatalog = repository.loadCatalog(updatedPrefs)
+                _uiState.update {
+                    it.copy(
+                        catalog = updatedCatalog,
+                        statusMessage = "Restored ${res.restoredFilesCount} save files" +
+                            if (res.restoredCustomSessions.isNotEmpty()) " & ${res.restoredCustomSessions.size} sessions" else ""
+                    )
+                }
+                // Reload active device so restored state/save loads immediately!
+                val activeId = _uiState.value.activeGame?.id
+                if (activeId != null) {
+                    openGameById(activeId)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(statusMessage = "Save restore failed: ${e.message ?: "Invalid backup archive"}")
+                }
+            }
         }
     }
 

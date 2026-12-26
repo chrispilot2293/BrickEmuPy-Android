@@ -4,7 +4,7 @@ package com.brickemupy.android.cores.s1c33
  * 128x128 RGB565 / RGB666 TFT LCD controller (ST7735/ILI9163 class),
  * faithfully ported from `tamaemu/lcd.c`.
  */
-class S1C33Lcd {
+class S1C33Lcd(private val isMix: Boolean = false) {
     val gram = ShortArray(S1C33Consts.GRAM_H * S1C33Consts.GRAM_W)
     var cmd: Int = 0
     var argc: Int = 0
@@ -81,6 +81,17 @@ class S1C33Lcd {
 
     private fun finishCmd() {
         if (cmd == 0) return
+        if (isMix && argc >= 4 && (cmd == 0x2A || cmd == 0x2B)) {
+            val offset = if (cmd == 0x2A) 2 else 1
+            var i = 0
+            while (i <= 2) {
+                var pos = ((args[i].toInt() and 0xFF) shl 8) or (args[i + 1].toInt() and 0xFF)
+                pos = if (pos >= offset) pos - offset else 0
+                args[i] = (pos ushr 8).toByte()
+                args[i + 1] = pos.toByte()
+                i += 2
+            }
+        }
         when (cmd) {
             0x2A -> if (argc >= 4) {
                 xs = ((args[0].toInt() and 0xFF) shl 8) or (args[1].toInt() and 0xFF)
@@ -193,7 +204,7 @@ class S1C33Lcd {
         if (argc < 16) args[argc] = d.toByte()
         argc++
         if (cmd == 0x36 && argc == 1) {
-            madctl = d
+            madctl = if (isMix) (d and 8.inv()) else d
         } else if (cmd == 0x3A && argc == 1) {
             colmod = d
         }

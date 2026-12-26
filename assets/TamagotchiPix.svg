@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 510" width="400" height="510">
+  <defs>
+    <radialGradient id="pixShellGrad" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#FFEAF6"/>
+      <stop offset="50%" stop-color="#F88AC4"/>
+      <stop offset="100%" stop-color="#D44C96"/>
+    </radialGradient>
+    <linearGradient id="pixFaceGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF5FA"/>
+      <stop offset="55%" stop-color="#FFD4EC"/>
+      <stop offset="100%" stop-color="#E7D8FF"/>
+    </linearGradient>
+    <radialGradient id="pixTouchGrad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F7C2E0"/>
+    </radialGradient>
+  </defs>
+  <!-- Top Camera Shutter Crown -->
+  <rect x="164" y="12" width="72" height="24" rx="11" fill="#F271B4" stroke="#B83B7E" stroke-width="2.2"/>
+  <rect x="178" y="17" width="44" height="8" rx="4" fill="#FFD6EC" opacity="0.8"/>
+  <!-- Egg Body -->
+  <path d="M 200,30 C 298,30 376,148 376,284 C 376,406 302,486 200,486 C 98,486 24,406 24,284 C 24,148 102,30 200,30 Z" fill="url(#pixShellGrad)" stroke="#B83B7E" stroke-width="2.6"/>
+  <!-- Faceplate -->
+  <path d="M 200,72 C 276,72 338,160 338,262 C 338,354 280,422 200,422 C 120,422 62,354 62,262 C 62,160 124,72 200,72 Z" fill="url(#pixFaceGrad)" stroke="#E692C0" stroke-width="2"/>
+  <rect x="108" y="148" width="184" height="184" rx="18" fill="#FFFFFF" stroke="#DB7BB0" stroke-width="2.2"/>
+  <rect id="reflector" x="120" y="160" width="160" height="160" rx="8" fill="#141820" stroke="#2D3644" stroke-width="1.6"/>
+  <!-- Three Capacitive Touch Dots (A / B / C) -->
+  <g id="btnA"><circle cx="136" cy="390" r="22" fill="#D15698" opacity="0.35"/><circle cx="136" cy="390" r="16" fill="url(#pixTouchGrad)" stroke="#C24B8B" stroke-width="1.4"/></g>
+  <g id="btnB"><circle cx="200" cy="404" r="22" fill="#D15698" opacity="0.35"/><circle cx="200" cy="404" r="16" fill="url(#pixTouchGrad)" stroke="#C24B8B" stroke-width="1.4"/></g>
+  <g id="btnC"><circle cx="264" cy="390" r="22" fill="#D15698" opacity="0.35"/><circle cx="264" cy="390" r="16" fill="url(#pixTouchGrad)" stroke="#C24B8B" stroke-width="1.4"/></g>
+</svg>

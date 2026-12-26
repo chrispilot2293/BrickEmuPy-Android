@@ -186,7 +186,8 @@ class CapybaraAudio {
         entryPc: Int,
         hasReport: Boolean
     ) {
-        val note = evaluateNote(cycles, bus, periph, edition, entrySp, entryPc, hasReport)
+        val note = bus.pixBoard?.toneHz()
+            ?: evaluateNote(cycles, bus, periph, edition, entrySp, entryPc, hasReport)
         if (abs(note - currentNoteHz) > 0.5f) {
             val dur = (cycles - noteSinceCycles).coerceAtLeast(0L)
             if (dur > 0L) {

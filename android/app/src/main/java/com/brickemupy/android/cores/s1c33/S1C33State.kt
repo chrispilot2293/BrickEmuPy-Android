@@ -42,9 +42,18 @@ class S1C33State(val dev: S1C33DeviceProfile) {
     // ---- Memory regions ----
     val rom = ByteArray(dev.romSize)
     val a0ram = ByteArray(S1C33Consts.A0RAM_MAX)
+    val mixRam = if (dev.isMix) ByteArray(0x8000) else ByteArray(0) // M!x upper 32 KiB RAM at 0x8000..0xFFFF
     val ivram = ByteArray(S1C33Consts.IVRAM_MAX)
     val dstram = ByteArray(S1C33Consts.DSTRAM_MAX)
     val ioram = ByteArray(S1C33Consts.IORAM_MAX)
+
+    // ---- M!x (S1C33L27) Timers & IR State ----
+    val mixT8Acc = IntArray(6)
+    var mixSoundAcc: Int = 0
+    var mixIrTimerAcc: Int = 0
+    var mixAdcLeft: Int = 0
+    var mixTxLeft: Int = 0
+    var mixBatAdc: Int = 0x0350
 
     // ---- CMU (Clock Management Unit) ----
     var cmuUnlocked: Boolean = false
@@ -147,7 +156,7 @@ class S1C33State(val dev: S1C33DeviceProfile) {
     var lcdWrites: Long = 0L
 
     // ---- Sub-components ----
-    val lcd = S1C33Lcd()
+    val lcd = S1C33Lcd(isMix = dev.isMix)
     val link = S1C33Link()
     val pn512 = S1C33Pn512(this)
     var nfcVPeer: S1C33NfcPeer? = null

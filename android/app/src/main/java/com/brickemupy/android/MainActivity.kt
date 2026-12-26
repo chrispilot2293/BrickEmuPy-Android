@@ -37,9 +37,13 @@ import com.brickemupy.android.ui.EmulatorViewModel
 import com.brickemupy.android.ui.screens.ControlsScreen
 import com.brickemupy.android.ui.screens.LcdColorsScreen
 import com.brickemupy.android.ui.screens.LibraryScreen
+import com.brickemupy.android.ui.screens.OnboardingScreen
 import com.brickemupy.android.ui.screens.PlayScreen
 import com.brickemupy.android.ui.theme.BrickEmuExpressiveTheme
 import com.brickemupy.android.widget.BrickWidgetProvider
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -106,6 +110,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // SAF: Export all save states, EEPROMs, color flash saves, and custom sessions as a portable ZIP
+    private val exportSaveBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportSaveBackup(uri)
+        }
+    }
+
+    // SAF: Restore save states & saves from a previously exported Emugotchi backup ZIP
+    private val importSaveBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importSaveBackup(uri)
+        }
+    }
+
     // Notification permission launcher (Android 13+ for Attention Call alerts)
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -151,6 +173,13 @@ class MainActivity : ComponentActivity() {
                     },
                     onPickCustomShellSvg = { pickShellSvgLauncher.launch(arrayOf("image/svg+xml", "*/*")) },
                     onPickVdpFile = { pickVdpLauncher.launch(arrayOf("*/*")) },
+                    onExportSaveBackup = {
+                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                        exportSaveBackupLauncher.launch("Emugotchi-Saves-$stamp.zip")
+                    },
+                    onImportSaveBackup = {
+                        importSaveBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    },
                     onShareWearApk = {
                         val shareIntent = viewModel.createShareWearApkIntent()
                         if (shareIntent != null) {
@@ -208,6 +237,8 @@ private fun BrickEmuRootScaffold(
     onPickRomForGame: (BrickGameEntry, Boolean) -> Unit,
     onPickCustomShellSvg: () -> Unit,
     onPickVdpFile: () -> Unit,
+    onExportSaveBackup: () -> Unit,
+    onImportSaveBackup: () -> Unit,
     onShareWearApk: () -> Unit,
     onRequestNotificationPermission: () -> Unit
 ) {
@@ -222,75 +253,87 @@ private fun BrickEmuRootScaffold(
         }
     }
 
+    val showOnboarding = uiState.prefsLoaded && !uiState.prefs.onboardingCompleted
     val hideBottomNav = uiState.isEditingOverlay ||
         (uiState.destination == AppDestination.PLAY && uiState.prefs.playUiCollapsed)
 
     androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            bottomBar = {
-                if (!hideBottomNav) {
-                    NavigationBar {
-                        NavigationBarItem(
-                            selected = uiState.destination == AppDestination.PLAY,
-                            onClick = { viewModel.navigateTo(AppDestination.PLAY) },
-                            icon = { Icon(Icons.Rounded.SportsEsports, contentDescription = null) },
-                            label = { Text(AppDestination.PLAY.label) }
-                        )
-                        NavigationBarItem(
-                            selected = uiState.destination == AppDestination.LIBRARY,
-                            onClick = { viewModel.navigateTo(AppDestination.LIBRARY) },
-                            icon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
-                            label = { Text(AppDestination.LIBRARY.label) }
-                        )
-                        NavigationBarItem(
-                            selected = uiState.destination == AppDestination.COLORS,
-                            onClick = { viewModel.navigateTo(AppDestination.COLORS) },
-                            icon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
-                            label = { Text(AppDestination.COLORS.label) }
-                        )
-                        NavigationBarItem(
-                            selected = uiState.destination == AppDestination.CONTROLS,
-                            onClick = { viewModel.navigateTo(AppDestination.CONTROLS) },
-                            icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                            label = { Text(AppDestination.CONTROLS.label) }
-                        )
+        if (showOnboarding) {
+            OnboardingScreen(
+                uiState = uiState,
+                viewModel = viewModel,
+                onOpenFolderPicker = onOpenFolderPicker,
+                onRequestNotificationPermission = onRequestNotificationPermission
+            )
+        } else {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                bottomBar = {
+                    if (!hideBottomNav) {
+                        NavigationBar {
+                            NavigationBarItem(
+                                selected = uiState.destination == AppDestination.PLAY,
+                                onClick = { viewModel.navigateTo(AppDestination.PLAY) },
+                                icon = { Icon(Icons.Rounded.SportsEsports, contentDescription = null) },
+                                label = { Text(AppDestination.PLAY.label) }
+                            )
+                            NavigationBarItem(
+                                selected = uiState.destination == AppDestination.LIBRARY,
+                                onClick = { viewModel.navigateTo(AppDestination.LIBRARY) },
+                                icon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
+                                label = { Text(AppDestination.LIBRARY.label) }
+                            )
+                            NavigationBarItem(
+                                selected = uiState.destination == AppDestination.COLORS,
+                                onClick = { viewModel.navigateTo(AppDestination.COLORS) },
+                                icon = { Icon(Icons.Rounded.Palette, contentDescription = null) },
+                                label = { Text(AppDestination.COLORS.label) }
+                            )
+                            NavigationBarItem(
+                                selected = uiState.destination == AppDestination.CONTROLS,
+                                onClick = { viewModel.navigateTo(AppDestination.CONTROLS) },
+                                icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                label = { Text(AppDestination.CONTROLS.label) }
+                            )
+                        }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Crossfade(
-                targetState = uiState.destination,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                label = "navCrossfade"
-            ) { dest ->
-                when (dest) {
-                    AppDestination.PLAY -> PlayScreen(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        onPickRomForGame = onPickRomForGame,
-                        onPickCustomShellSvg = onPickCustomShellSvg,
-                        onPickVdpFile = onPickVdpFile
-                    )
-                    AppDestination.LIBRARY -> LibraryScreen(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        onOpenDocumentPicker = onOpenDocumentPicker,
-                        onOpenFolderPicker = onOpenFolderPicker,
-                        onPickRomForGame = onPickRomForGame
-                    )
-                    AppDestination.COLORS -> LcdColorsScreen(
-                        uiState = uiState,
-                        viewModel = viewModel
-                    )
-                    AppDestination.CONTROLS -> ControlsScreen(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        onShareWearApk = onShareWearApk,
-                        onRequestNotificationPermission = onRequestNotificationPermission
-                    )
+            ) { innerPadding ->
+                Crossfade(
+                    targetState = uiState.destination,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    label = "navCrossfade"
+                ) { dest ->
+                    when (dest) {
+                        AppDestination.PLAY -> PlayScreen(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onPickRomForGame = onPickRomForGame,
+                            onPickCustomShellSvg = onPickCustomShellSvg,
+                            onPickVdpFile = onPickVdpFile
+                        )
+                        AppDestination.LIBRARY -> LibraryScreen(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onOpenDocumentPicker = onOpenDocumentPicker,
+                            onOpenFolderPicker = onOpenFolderPicker,
+                            onPickRomForGame = onPickRomForGame
+                        )
+                        AppDestination.COLORS -> LcdColorsScreen(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
+                        AppDestination.CONTROLS -> ControlsScreen(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onShareWearApk = onShareWearApk,
+                            onRequestNotificationPermission = onRequestNotificationPermission,
+                            onExportSaveBackup = onExportSaveBackup,
+                            onImportSaveBackup = onImportSaveBackup
+                        )
+                    }
                 }
             }
         }

@@ -31,7 +31,10 @@ data class WearGameItem(
     val isColorTama: Boolean
         get() = core.equals("S1C33", ignoreCase = true) ||
             core.equals("GPBT03", ignoreCase = true) ||
-            core.equals("SONIX_CM3", ignoreCase = true)
+            core.equals("SONIX_CM3", ignoreCase = true) ||
+            core.equals("SONIX_PIX", ignoreCase = true) ||
+            core.equals("T7_6502", ignoreCase = true) ||
+            core.equals("UNSP_SMART", ignoreCase = true)
 }
 
 data class WearPreparedGame(
@@ -54,7 +57,10 @@ data class WearRemoteGameEntry(
     val isColorTama: Boolean
         get() = core.equals("S1C33", ignoreCase = true) ||
             core.equals("GPBT03", ignoreCase = true) ||
-            core.equals("SONIX_CM3", ignoreCase = true)
+            core.equals("SONIX_CM3", ignoreCase = true) ||
+            core.equals("SONIX_PIX", ignoreCase = true) ||
+            core.equals("T7_6502", ignoreCase = true) ||
+            core.equals("UNSP_SMART", ignoreCase = true)
 }
 
 /**
@@ -464,6 +470,9 @@ class WearSyncedStore(private val context: Context) {
             ?: when {
                 item.core.equals("GPBT03", ignoreCase = true) -> "on_meets"
                 item.core.equals("SONIX_CM3", ignoreCase = true) -> "paradise"
+                item.core.equals("SONIX_PIX", ignoreCase = true) -> "pix"
+                item.core.equals("T7_6502", ignoreCase = true) -> if (item.displayName.contains("Friends", ignoreCase = true)) "friends" else "tamago"
+                item.core.equals("UNSP_SMART", ignoreCase = true) -> "smart"
                 item.core.equals("S1C33", ignoreCase = true) -> "idl"
                 else -> null
             }

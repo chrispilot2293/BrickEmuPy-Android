@@ -49,6 +49,7 @@ data class S1C33DeviceProfile(
     val ttbrReset: Int,
     val osc3Hz: Double,
     val supportsVdp: Boolean = false,
+    val isMix: Boolean = false,
     val dlcCatOff: Int = 0x50,
     val dlcKinds: List<S1C33DlcKind> = emptyList()
 )
@@ -273,14 +274,26 @@ object S1C33Devices {
         osc3Hz = 20_000_000.0
     )
 
+    val MIX = S1C33DeviceProfile(
+        name = "mix",
+        title = "Tamagotchi M!x",
+        romBase = S1C33Consts.PS_ROM_BASE,
+        romSize = S1C33Consts.PS_ROM_SIZE,
+        flashTopBoot = true,
+        hasSleepFlag = false,
+        sleepFlag = 0,
+        ttbrReset = S1C33Consts.PS_ROM_BASE,
+        osc3Hz = 30_000_000.0,
+        isMix = true
+    )
+
     val ALL: List<S1C33DeviceProfile> = listOf(
-        PS, IDL, ID, ID_MELODY, FOUR_U_PLUS, FOUR_U_PLAIN, PLUS_COLOR, PLUS_COLOR_HEXA
+        PS, IDL, ID, ID_MELODY, FOUR_U_PLUS, FOUR_U_PLAIN, PLUS_COLOR, PLUS_COLOR_HEXA, MIX
     )
 
     /**
-     * Resolves canonical tamaemu names (`ps`, `idl`, `id`, `id-melody`, `4u`, `4u-plain`,
-     * `plus-color`, `plus-color-hexa`) as well as underscore/friendly aliases (`plus_color`,
-     * `hexagontchi`, `id_melody`, `4u_plus`, `4u+`, etc.).
+     * Resolves canonical tamaemu/TamaNest names (`ps`, `idl`, `id`, `id-melody`, `4u`, `4u-plain`,
+     * `plus-color`, `plus-color-hexa`, `mix`) as well as underscore/friendly aliases.
      */
     fun find(deviceKey: String?): S1C33DeviceProfile? {
         if (deviceKey.isNullOrBlank()) return null
@@ -293,6 +306,7 @@ object S1C33Devices {
             "4u-plain", "4u_plain", "4uplain" -> FOUR_U_PLAIN
             "plus-color", "plus_color", "pluscolor", "tmgc+c" -> PLUS_COLOR
             "plus-color-hexa", "plus_color_hexa", "hexagontchi", "hexa" -> PLUS_COLOR_HEXA
+            "mix", "m!x", "tamagotchi_mix", "tamagotchimix" -> MIX
             else -> null
         }
     }

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="400" height="500">
+  <defs>
+    <radialGradient id="frShellGrad" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#FCE4FF"/>
+      <stop offset="52%" stop-color="#D49BE8"/>
+      <stop offset="100%" stop-color="#9A59BA"/>
+    </radialGradient>
+    <linearGradient id="frFaceGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF5FC"/>
+      <stop offset="50%" stop-color="#F2D9FF"/>
+      <stop offset="100%" stop-color="#FFE3F0"/>
+    </linearGradient>
+    <radialGradient id="frBtnGrad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F5B8DF"/>
+    </radialGradient>
+  </defs>
+  <!-- Faceted Friends Egg Shell -->
+  <path d="M 200,26 C 298,26 376,144 376,278 C 376,400 302,478 200,478 C 98,478 24,400 24,278 C 24,144 102,26 200,26 Z" fill="url(#frShellGrad)" stroke="#7F419E" stroke-width="2.6"/>
+  <!-- Top BUMP / NFC Sensor Pad (clickable btnNfc) -->
+  <g id="btnNfc">
+    <path d="M 152,40 Q 200,24 248,40 Q 252,58 238,58 Q 200,46 162,58 Q 148,58 152,40 Z" fill="#FFF0FA" stroke="#B676D4" stroke-width="1.6"/>
+    <circle cx="200" cy="44" r="5" fill="#C45EC9"/>
+  </g>
+  <!-- Decorative Faceplate -->
+  <path d="M 200,72 C 278,72 338,158 338,258 C 338,348 280,414 200,414 C 120,414 62,348 62,258 C 62,158 122,72 200,72 Z" fill="url(#frFaceGrad)" stroke="#C68EE0" stroke-width="2"/>
+  <g fill="#FFB8E2" opacity="0.8">
+    <polygon points="104,116 112,126 104,136 96,126"/>
+    <polygon points="296,116 304,126 296,136 288,126"/>
+  </g>
+  <!-- 144:128 Aspect Screen Bezel & Reflector -->
+  <rect x="96" y="138" width="208" height="186" rx="18" fill="#FFFFFF" stroke="#B676D4" stroke-width="2.2"/>
+  <rect id="reflector" x="110" y="152" width="180" height="160" rx="8" fill="#C8D0B8" stroke="#5E4D6B" stroke-width="1.8"/>
+  <!-- Three Buttons -->
+  <g id="btnA"><circle cx="134" cy="382" r="22" fill="#9E5BBF" opacity="0.45"/><circle cx="134" cy="382" r="18" fill="url(#frBtnGrad)" stroke="#9A5AB8" stroke-width="1.3"/></g>
+  <g id="btnB"><circle cx="200" cy="398" r="22" fill="#9E5BBF" opacity="0.45"/><circle cx="200" cy="398" r="18" fill="url(#frBtnGrad)" stroke="#9A5AB8" stroke-width="1.3"/></g>
+  <g id="btnC"><circle cx="266" cy="382" r="22" fill="#9E5BBF" opacity="0.45"/><circle cx="266" cy="382" r="18" fill="url(#frBtnGrad)" stroke="#9A5AB8" stroke-width="1.3"/></g>
+</svg>

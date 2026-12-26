@@ -579,5 +579,69 @@
       "name": "White",
       "assetPath": "shells/YasashiiWhite.svg"
     }
+  ],
+  "c0200001-926a-4b01-a001-000000000001": [
+    {
+      "id": "ONMagicWhite",
+      "name": "Magic White",
+      "assetPath": "shells/Tamagotchi_ON_MagicWhite.svg"
+    },
+    {
+      "id": "ONMagicGreen",
+      "name": "Magic Green",
+      "assetPath": "shells/Tamagotchi_ON_MagicGreen.svg"
+    },
+    {
+      "id": "ONFairyPink",
+      "name": "Fairy Pink",
+      "assetPath": "shells/Tamagotchi_ON_FairyPink.svg"
+    },
+    {
+      "id": "ONFairyBlue",
+      "name": "Fairy Blue",
+      "assetPath": "shells/Tamagotchi_ON_FairyBlue.svg"
+    },
+    {
+      "id": "ONWonderGardenLavender",
+      "name": "Wonder Garden Lavender",
+      "assetPath": "shells/Tamagotchi_ON_WonderGardenLavender.svg"
+    },
+    {
+      "id": "ONWonderGardenTurquoise",
+      "name": "Wonder Garden Turquoise",
+      "assetPath": "shells/Tamagotchi_ON_WonderGardenTurquoise.svg"
+    }
+  ],
+  "c0300001-c3a0-4c01-b001-000000000001": [
+    {
+      "id": "ParadisePinkLand",
+      "name": "Pink Land",
+      "assetPath": "shells/ParadisePinkLand.svg"
+    },
+    {
+      "id": "ParadisePurpleSky",
+      "name": "Purple Sky",
+      "assetPath": "shells/ParadisePurpleSky.svg"
+    },
+    {
+      "id": "ParadiseJadeForest",
+      "name": "Jade Forest",
+      "assetPath": "shells/ParadiseJadeForest.svg"
+    },
+    {
+      "id": "ParadiseOrangeTropics",
+      "name": "Orange Tropics",
+      "assetPath": "shells/ParadiseOrangeTropics.svg"
+    },
+    {
+      "id": "ParadiseWhiteGlacier",
+      "name": "White Glacier",
+      "assetPath": "shells/ParadiseWhiteGalcier.svg"
+    },
+    {
+      "id": "ParadiseNeonPlanets",
+      "name": "Neon Planets",
+      "assetPath": "shells/ParadiseNeonPlanets.svg"
+    }
   ]
 }

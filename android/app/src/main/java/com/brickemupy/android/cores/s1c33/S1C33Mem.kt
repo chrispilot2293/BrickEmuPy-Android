@@ -33,6 +33,8 @@ class S1C33Mem(
 
     private val rom = s.rom
     private val a0ram = s.a0ram
+    private val mixRam = s.mixRam
+    private val isMix = dev.isMix
     private val ivram = s.ivram
     private val dstram = s.dstram
     private val lcd = s.lcd
@@ -150,6 +152,10 @@ class S1C33Mem(
         }
         val a0Off = a - a0ramBase
         if (a0Off >= 0 && a0Off < a0ramSize) return a0ram[a0Off].toInt() and 0xFF
+        if (isMix) {
+            val mOff = a - 0x8000
+            if (mOff >= 0 && mOff < 0x8000) return mixRam[mOff].toInt() and 0xFF
+        }
         val ioOff = a - ioBase
         if (ioOff >= 0 && ioOff < ioSize) {
             s.lastIoRead = a
@@ -177,6 +183,13 @@ class S1C33Mem(
             }
             a0ram[a0Off] = v.toByte()
             return
+        }
+        if (isMix) {
+            val mOff = a - 0x8000
+            if (mOff >= 0 && mOff < 0x8000) {
+                mixRam[mOff] = v.toByte()
+                return
+            }
         }
         if (a == lcdCmdAddr) {
             s.lcdWrites++
@@ -221,6 +234,12 @@ class S1C33Mem(
         if (a0Off >= 0 && a0Off < a0ramSize - 1) {
             return (a0ram[a0Off].toInt() and 0xFF) or ((a0ram[a0Off + 1].toInt() and 0xFF) shl 8)
         }
+        if (isMix) {
+            val mOff = a - 0x8000
+            if (mOff >= 0 && mOff < 0x7FFF) {
+                return (mixRam[mOff].toInt() and 0xFF) or ((mixRam[mOff + 1].toInt() and 0xFF) shl 8)
+            }
+        }
         return read8(a) or (read8(a + 1) shl 8)
     }
 
@@ -242,6 +261,15 @@ class S1C33Mem(
                 ((a0ram[a0Off + 2].toInt() and 0xFF) shl 16) or
                 ((a0ram[a0Off + 3].toInt() and 0xFF) shl 24)
         }
+        if (isMix) {
+            val mOff = a - 0x8000
+            if (mOff >= 0 && mOff < 0x7FFD) {
+                return (mixRam[mOff].toInt() and 0xFF) or
+                    ((mixRam[mOff + 1].toInt() and 0xFF) shl 8) or
+                    ((mixRam[mOff + 2].toInt() and 0xFF) shl 16) or
+                    ((mixRam[mOff + 3].toInt() and 0xFF) shl 24)
+            }
+        }
         val ioOff = a - ioBase
         if (ioOff >= 0 && ioOff < ioSize - 3) {
             s.lastIoRead = a
@@ -257,6 +285,14 @@ class S1C33Mem(
             a0ram[a0Off] = v.toByte()
             a0ram[a0Off + 1] = (v ushr 8).toByte()
             return
+        }
+        if (isMix) {
+            val mOff = a - 0x8000
+            if (mOff >= 0 && mOff < 0x7FFF) {
+                mixRam[mOff] = v.toByte()
+                mixRam[mOff + 1] = (v ushr 8).toByte()
+                return
+            }
         }
         val romOff = a - romBase
         if (romOff >= 0 && romOff < romSize - 1) {
@@ -275,6 +311,16 @@ class S1C33Mem(
             a0ram[a0Off + 2] = (v ushr 16).toByte()
             a0ram[a0Off + 3] = (v ushr 24).toByte()
             return
+        }
+        if (isMix) {
+            val mOff = a - 0x8000
+            if (mOff >= 0 && mOff < 0x7FFD) {
+                mixRam[mOff] = v.toByte()
+                mixRam[mOff + 1] = (v ushr 8).toByte()
+                mixRam[mOff + 2] = (v ushr 16).toByte()
+                mixRam[mOff + 3] = (v ushr 24).toByte()
+                return
+            }
         }
         val ioOff = a - ioBase
         if (ioOff >= 0 && ioOff < ioSize - 3) {

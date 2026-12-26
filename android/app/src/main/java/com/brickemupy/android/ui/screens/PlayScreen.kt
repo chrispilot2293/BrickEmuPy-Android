@@ -10,10 +10,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -135,8 +137,13 @@ fun PlayScreen(
         // 1. Hardware-Accelerated 60 FPS Handheld SVG + LCD Canvas (Single or Dual Linked Split-Screen!)
         if (uiState.activeScene != null && uiState.missingRomPrompt == null) {
             val isDualActive = uiState.linkedPeerGame != null && uiState.linkedPeerScene != null
+            val primaryIsSmart = uiState.activeGame?.isTouchScreenTama == true
+            val peerIsSmart = uiState.linkedPeerGame?.isTouchScreenTama == true
+            val primaryIsParadise = uiState.activeGame?.isParadiseTama == true
+            val peerIsParadise = uiState.linkedPeerGame?.isParadiseTama == true
+
             if (isDualActive) {
-                Column(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
@@ -144,98 +151,131 @@ fun PlayScreen(
                             bottom = if (uiCollapsed) 10.dp else 80.dp,
                             start = 6.dp,
                             end = 6.dp
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        )
                 ) {
-                    // Primary Handheld (Device 1)
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = colorScheme.surfaceContainerLow.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f))
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx ->
-                                    BrickHandheldView(ctx).apply {
-                                        onButtonPressed = { id -> viewModel.pressButton(id) }
-                                        onButtonReleased = { id -> viewModel.releaseButton(id) }
-                                        viewModel.attachHandheldView(this)
+                    val sideBySide = maxWidth > maxHeight || maxWidth >= 600.dp
+
+                    val primaryPane: @Composable (Modifier) -> Unit = { paneModifier ->
+                        Surface(
+                            modifier = paneModifier,
+                            shape = RoundedCornerShape(18.dp),
+                            color = colorScheme.surfaceContainerLow.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f))
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { ctx ->
+                                        BrickHandheldView(ctx).apply {
+                                            onButtonPressed = { id -> viewModel.pressButton(id) }
+                                            onButtonReleased = { id -> viewModel.releaseButton(id) }
+                                            onTouchMaskChanged = { mask -> viewModel.setSmartTouchMask(mask) }
+                                            onDialSwipe = { dir -> viewModel.triggerDialZoomStep(dir) }
+                                            viewModel.attachHandheldView(this)
+                                        }
+                                    },
+                                    update = { view ->
+                                        view.resolvedDynamicPixelColor = dynamicPixelArgb
+                                        view.resolvedDynamicReflectorColor = dynamicReflectorArgb
+                                        view.lcdStyle = uiState.activeLcdStyle
+                                        view.fullScreenLcdMode = uiState.prefs.fullScreenLcdMode
+                                        view.controlSettings = uiState.prefs.globalControls
+                                        view.isTouchScreenMode = primaryIsSmart
+                                        view.onDialSwipe = if (primaryIsParadise) {
+                                            { dir -> viewModel.triggerDialZoomStep(dir) }
+                                        } else {
+                                            null
+                                        }
+                                        view.scene = uiState.activeScene
+                                        viewModel.attachHandheldView(view)
                                     }
-                                },
-                                update = { view ->
-                                    view.resolvedDynamicPixelColor = dynamicPixelArgb
-                                    view.resolvedDynamicReflectorColor = dynamicReflectorArgb
-                                    view.lcdStyle = uiState.activeLcdStyle
-                                    view.fullScreenLcdMode = uiState.prefs.fullScreenLcdMode
-                                    view.controlSettings = uiState.prefs.globalControls
-                                    view.scene = uiState.activeScene
-                                    viewModel.attachHandheldView(view)
-                                }
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = colorScheme.primaryContainer.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(8.dp)
-                            ) {
-                                Text(
-                                    text = "1 • ${uiState.activeGame?.displayName ?: "Primary"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = "1 • ${uiState.activeGame?.displayName ?: "Primary"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Linked Peer Handheld (Device 2)
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = colorScheme.surfaceContainerLow.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, colorScheme.tertiary.copy(alpha = 0.45f))
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx ->
-                                    BrickHandheldView(ctx).apply {
-                                        onButtonPressed = { id -> viewModel.pressPeerButton(id) }
-                                        onButtonReleased = { id -> viewModel.releasePeerButton(id) }
-                                        viewModel.attachPeerHandheldView(this)
+                    val peerPane: @Composable (Modifier) -> Unit = { paneModifier ->
+                        Surface(
+                            modifier = paneModifier,
+                            shape = RoundedCornerShape(18.dp),
+                            color = colorScheme.surfaceContainerLow.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, colorScheme.tertiary.copy(alpha = 0.45f))
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { ctx ->
+                                        BrickHandheldView(ctx).apply {
+                                            onButtonPressed = { id -> viewModel.pressPeerButton(id) }
+                                            onButtonReleased = { id -> viewModel.releasePeerButton(id) }
+                                            onTouchMaskChanged = { mask -> viewModel.setPeerSmartTouchMask(mask) }
+                                            onDialSwipe = { dir -> viewModel.triggerPeerDialZoomStep(dir) }
+                                            viewModel.attachPeerHandheldView(this)
+                                        }
+                                    },
+                                    update = { view ->
+                                        view.resolvedDynamicPixelColor = dynamicPixelArgb
+                                        view.resolvedDynamicReflectorColor = dynamicReflectorArgb
+                                        view.lcdStyle = uiState.prefs.lcdStyleFor(uiState.linkedPeerGame?.id)
+                                        view.fullScreenLcdMode = uiState.prefs.fullScreenLcdMode
+                                        view.controlSettings = uiState.prefs.globalControls
+                                        view.isTouchScreenMode = peerIsSmart
+                                        view.onDialSwipe = if (peerIsParadise) {
+                                            { dir -> viewModel.triggerPeerDialZoomStep(dir) }
+                                        } else {
+                                            null
+                                        }
+                                        view.scene = uiState.linkedPeerScene
+                                        viewModel.attachPeerHandheldView(view)
                                     }
-                                },
-                                update = { view ->
-                                    view.resolvedDynamicPixelColor = dynamicPixelArgb
-                                    view.resolvedDynamicReflectorColor = dynamicReflectorArgb
-                                    view.lcdStyle = uiState.prefs.lcdStyleFor(uiState.linkedPeerGame?.id)
-                                    view.fullScreenLcdMode = uiState.prefs.fullScreenLcdMode
-                                    view.controlSettings = uiState.prefs.globalControls
-                                    view.scene = uiState.linkedPeerScene
-                                    viewModel.attachPeerHandheldView(view)
-                                }
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = colorScheme.tertiaryContainer.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(8.dp)
-                            ) {
-                                Text(
-                                    text = "2 • ${uiState.linkedPeerGame?.displayName ?: "Linked"} (LINKED)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = colorScheme.tertiaryContainer.copy(alpha = 0.88f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = "2 • ${uiState.linkedPeerGame?.displayName ?: "Linked"} (LINKED)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
+                        }
+                    }
+
+                    if (sideBySide) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            primaryPane(Modifier.weight(1f).fillMaxHeight())
+                            peerPane(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            primaryPane(Modifier.weight(1f).fillMaxWidth())
+                            peerPane(Modifier.weight(1f).fillMaxWidth())
                         }
                     }
                 }
@@ -257,6 +297,8 @@ fun PlayScreen(
                         BrickHandheldView(ctx).apply {
                             onButtonPressed = { id -> viewModel.pressButton(id) }
                             onButtonReleased = { id -> viewModel.releaseButton(id) }
+                            onTouchMaskChanged = { mask -> viewModel.setSmartTouchMask(mask) }
+                            onDialSwipe = { dir -> viewModel.triggerDialZoomStep(dir) }
                             viewModel.attachHandheldView(this)
                         }
                     },
@@ -266,6 +308,12 @@ fun PlayScreen(
                         view.lcdStyle = uiState.activeLcdStyle
                         view.fullScreenLcdMode = uiState.prefs.fullScreenLcdMode
                         view.controlSettings = uiState.prefs.globalControls
+                        view.isTouchScreenMode = primaryIsSmart
+                        view.onDialSwipe = if (primaryIsParadise) {
+                            { dir -> viewModel.triggerDialZoomStep(dir) }
+                        } else {
+                            null
+                        }
                         view.scene = uiState.activeScene
                         viewModel.attachHandheldView(view)
                     }

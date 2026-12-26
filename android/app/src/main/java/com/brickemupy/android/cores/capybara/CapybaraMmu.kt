@@ -249,6 +249,10 @@ class MemoryBus {
     val pram = Pram()
     val sram = InternalSram()
     val bootRom = BootRom()
+    /** Optional 8 MiB external PSRAM at 0x3000_0000..0x3080_0000 (Tamagotchi Pix). */
+    var extRam: ByteArray = ByteArray(0)
+    /** Optional external board MMIO (Tamagotchi Pix I2C/RTC, sprite LCD, PWM buzzer). */
+    var pixBoard: PixBoard? = null
 
     // Reusable scratch buffer for DMA panel frame transfers (avoids 60 Hz allocations)
     private var dmaFrameScratch = IntArray(160 * 128)
@@ -308,6 +312,10 @@ class MemoryBus {
                 flash.readU8(off)
             }
             (addr ushr 12) == 0x20000 -> sram.readMailboxU8(addr - MemoryMap.MAILBOX_BASE)
+            (addr ushr 24) == 0x30 -> {
+                val o = addr - 0x3000_0000
+                if (o in extRam.indices) extRam[o].toInt() and 0xFF else 0
+            }
             (addr ushr 28) == 4 -> {
                 val v = readMmioU32(aligned, periph)
                 (v ushr ((addr and 3) shl 3)) and 0xFF
@@ -342,6 +350,10 @@ class MemoryBus {
                 sram.data[addr - MemoryMap.SRAM_BASE] = value.toByte()
             }
             (addr ushr 12) == 0x20000 -> sram.writeMailboxU8(addr - MemoryMap.MAILBOX_BASE, value)
+            (addr ushr 24) == 0x30 -> {
+                val o = addr - 0x3000_0000
+                if (o in extRam.indices) extRam[o] = value.toByte()
+            }
             (addr ushr 28) == 4 -> {
                 // UART1 shares 0x4000_B000 between RBR (read) and THR (write): avoid RMW pop!
                 if (aligned == MemoryMap.PERIPH_UART1) {
@@ -382,6 +394,12 @@ class MemoryBus {
             val d = sram.data
             return (d[i].toInt() and 0xFF) or ((d[i + 1].toInt() and 0xFF) shl 8)
         }
+        if ((addr ushr 24) == 0x30) {
+            val o = addr - 0x3000_0000
+            if (o >= 0 && o + 1 < extRam.size) {
+                return (extRam[o].toInt() and 0xFF) or ((extRam[o + 1].toInt() and 0xFF) shl 8)
+            }
+        }
         if (MemoryMap.isBitbandAlias(addr)) {
             return readU32(addr and -4, periph, nvic) and 0xFFFF
         }
@@ -401,6 +419,14 @@ class MemoryBus {
             sram.data[i + 1] = ((value ushr 8) and 0xFF).toByte()
             return
         }
+        if ((addr ushr 24) == 0x30) {
+            val o = addr - 0x3000_0000
+            if (o >= 0 && o + 1 < extRam.size) {
+                extRam[o] = (value and 0xFF).toByte()
+                extRam[o + 1] = ((value ushr 8) and 0xFF).toByte()
+                return
+            }
+        }
         if ((addr and -4) == MemoryMap.PERIPH_UART1) {
             if (addr == MemoryMap.PERIPH_UART1) {
                 writeMmioU32(MemoryMap.PERIPH_UART1, value and 0xFFFF, periph)
@@ -419,6 +445,15 @@ class MemoryBus {
                 ((d[i + 1].toInt() and 0xFF) shl 8) or
                 ((d[i + 2].toInt() and 0xFF) shl 16) or
                 ((d[i + 3].toInt() and 0xFF) shl 24)
+        }
+        if ((addr ushr 24) == 0x30) {
+            val o = addr - 0x3000_0000
+            if (o >= 0 && o + 3 < extRam.size) {
+                return (extRam[o].toInt() and 0xFF) or
+                    ((extRam[o + 1].toInt() and 0xFF) shl 8) or
+                    ((extRam[o + 2].toInt() and 0xFF) shl 16) or
+                    ((extRam[o + 3].toInt() and 0xFF) shl 24)
+            }
         }
         if ((addr ushr 16) == 0 && addr + 3 < pram.data.size) {
             val d = pram.data
@@ -455,6 +490,16 @@ class MemoryBus {
             d[i + 3] = ((value ushr 24) and 0xFF).toByte()
             return
         }
+        if ((addr ushr 24) == 0x30) {
+            val o = addr - 0x3000_0000
+            if (o >= 0 && o + 3 < extRam.size) {
+                extRam[o] = (value and 0xFF).toByte()
+                extRam[o + 1] = ((value ushr 8) and 0xFF).toByte()
+                extRam[o + 2] = ((value ushr 16) and 0xFF).toByte()
+                extRam[o + 3] = ((value ushr 24) and 0xFF).toByte()
+                return
+            }
+        }
         if (MemoryMap.isBitbandAlias(addr)) {
             val target = MemoryMap.bitbandTargetByte(addr)
             val bit = MemoryMap.bitbandTargetBit(addr)
@@ -477,6 +522,10 @@ class MemoryBus {
 
     private fun readMmioU32(addr: Int, p: Peripherals): Int {
         val page = addr and 0xFFF.inv()
+        val pb = pixBoard
+        if (pb != null && pb.claimsPage(page)) {
+            return pb.readU32(addr)
+        }
         val off = addr and 0xFFF
         return when {
             page == MemoryMap.PERIPH_BUZZER_USB && off < 0x40 -> p.timers.readBuzzerReg(off)
@@ -503,6 +552,11 @@ class MemoryBus {
 
     private fun writeMmioU32(addr: Int, value: Int, p: Peripherals) {
         val page = addr and 0xFFF.inv()
+        val pb = pixBoard
+        if (pb != null && pb.claimsPage(page)) {
+            pb.writeU32(addr, value)
+            return
+        }
         val off = addr and 0xFFF
         when {
             page == MemoryMap.PERIPH_BUZZER_USB && off < 0x40 -> p.timers.writeBuzzerReg(off, value)
@@ -558,6 +612,10 @@ class MemoryBus {
                 sram.data[addr - MemoryMap.SRAM_BASE] = value.toByte()
             (addr ushr 12) == 0x20000 ->
                 sram.writeMailboxU8(addr - MemoryMap.MAILBOX_BASE, value)
+            (addr ushr 24) == 0x30 -> {
+                val o = addr - 0x3000_0000
+                if (o in extRam.indices) extRam[o] = value.toByte()
+            }
         }
     }
 

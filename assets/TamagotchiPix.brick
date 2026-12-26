@@ -1,0 +1,27 @@
+{
+    "id": "c0300002-c3a0-4c02-b002-000000000002",
+    "core": "SONIX_PIX",
+    "clock": 48000000,
+    "face_path": "./assets/TamagotchiPix.svg",
+    "credits": "Tamagotchi Pix Sonix Cortex-M3 Kotlin core ported from TryTheSauceBoss/tamagotchi-libretro",
+    "mask_options": {
+        "rom_path": "./assets/TamagotchiPix.bin",
+        "tamaemu_device": "pix"
+    },
+    "buttons": {
+        "btnA": {
+            "hot_keys": [65]
+        },
+        "btnB": {
+            "hot_keys": [83]
+        },
+        "btnC": {
+            "hot_keys": [68]
+        }
+    },
+    "display": {
+        "motion_blur": 0.0,
+        "ghost_segments": 0.0,
+        "shadow": 0
+    }
+}

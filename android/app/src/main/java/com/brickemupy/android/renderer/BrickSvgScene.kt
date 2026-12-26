@@ -76,7 +76,8 @@ class BrickSvgScene(
     val hasReflectorElement: Boolean,
     val lcdDisplayBounds: RectF,
     val authenticReflectorColor: Int,
-    val circularLayout: CircularLcdLayout? = null
+    val circularLayout: CircularLcdLayout? = null,
+    val zoomDialBounds: RectF? = null
 ) {
     private var cachedBodyBitmap: Bitmap? = null
     private var cachedReflectorKey: String? = null
@@ -1022,6 +1023,7 @@ class BrickSvgScene(
             var authenticReflectorColor = 0xFFB8C4A8.toInt()
             val reflectorBounds = RectF()
             val allSegmentsBounds = RectF()
+            val zoomDialBounds = RectF()
 
             val segments = mutableListOf<LcdSegment>()
             val buttonRects = mutableMapOf<String, RectF>()
@@ -1037,6 +1039,7 @@ class BrickSvgScene(
             var activeButtonDepth = -1
             var activeButtonId: String? = null
             var activeReflectorDepth = -1
+            var activeZoomDialDepth = -1
 
             // XML reconstruction for body / overlay / svg_output
             val bodyBuilder = StringBuilder(xml.length)
@@ -1142,8 +1145,16 @@ class BrickSvgScene(
                             activeButtonId = id
                         }
 
-                        // Extract geometric primitives if inside a segment, button, or reflector
-                        val needsGeometry = (activeSegmentDepth != -1) || (activeButtonDepth != -1) || (activeReflectorDepth != -1)
+                        // Detect Paradise rotary zoomDial group/element start
+                        if (id.equals("zoomDial", ignoreCase = true) && activeZoomDialDepth == -1) {
+                            activeZoomDialDepth = depth
+                        }
+
+                        // Extract geometric primitives if inside a segment, button, reflector, or zoomDial
+                        val needsGeometry = (activeSegmentDepth != -1) ||
+                            (activeButtonDepth != -1) ||
+                            (activeReflectorDepth != -1) ||
+                            (activeZoomDialDepth != -1)
                         if (needsGeometry && (tagName in SHAPE_TAGS || tagName == "use")) {
                             val resolvedPath: Path?
                             val effectiveAttrs: Map<String, String>
@@ -1184,6 +1195,13 @@ class BrickSvgScene(
                                     resolvedPath.computeBounds(r, true)
                                     if (!r.isEmpty) {
                                         if (reflectorBounds.isEmpty) reflectorBounds.set(r) else reflectorBounds.union(r)
+                                    }
+                                }
+                                if (activeZoomDialDepth != -1) {
+                                    val r = RectF()
+                                    resolvedPath.computeBounds(r, true)
+                                    if (!r.isEmpty) {
+                                        if (zoomDialBounds.isEmpty) zoomDialBounds.set(r) else zoomDialBounds.union(r)
                                     }
                                 }
                                 if (activeSegmentDepth != -1) {
@@ -1340,6 +1358,10 @@ class BrickSvgScene(
                             activeReflectorDepth = -1
                         }
 
+                        if (depth == activeZoomDialDepth) {
+                            activeZoomDialDepth = -1
+                        }
+
                         if (depth == skipBodyDepth) {
                             skipBodyDepth = -1
                         }
@@ -1403,7 +1425,8 @@ class BrickSvgScene(
                 hasReflectorElement = hasReflector,
                 lcdDisplayBounds = lcdBounds,
                 authenticReflectorColor = authenticReflectorColor,
-                circularLayout = circularLayout
+                circularLayout = circularLayout,
+                zoomDialBounds = zoomDialBounds.takeIf { !it.isEmpty }
             )
         }
 

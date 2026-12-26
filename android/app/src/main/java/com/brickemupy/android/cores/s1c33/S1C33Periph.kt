@@ -136,6 +136,10 @@ class S1C33Periph(private val s: S1C33State) {
     // ---- 32-bit Peripheral Access ----
 
     fun write32(a: Int, v: Int) {
+        if (s.dev.isMix) {
+            for (i in 0 until 4) mixWrite(a + i, (v ushr (8 * i)) and 0xFF)
+            return
+        }
         if (a == SIO_TX) {
             ioramW32(a, v)
             if (s.vdp.spiMode && irSessionState() == 0 && iob(irTrig) == 0) {
@@ -167,6 +171,11 @@ class S1C33Periph(private val s: S1C33State) {
     }
 
     fun read32(a: Int): Int {
+        if (s.dev.isMix) {
+            var v = 0
+            for (i in 0 until 4) v = v or ((mixRead(a + i) and 0xFF) shl (8 * i))
+            return v
+        }
         if (a == SIO_STAT) {
             return ioramR32(a) and 0x40.inv()
         }
@@ -331,6 +340,10 @@ class S1C33Periph(private val s: S1C33State) {
 
     fun write8(a: Int, vRaw: Int) {
         val v = vRaw and 0xFF
+        if (s.dev.isMix) {
+            mixWrite(a, v)
+            return
+        }
         val cmuOff = a - CMU_BASE
         if (cmuOff >= 0 && cmuOff <= 0x27) {
             val word = a and 3.inv()
@@ -441,6 +454,7 @@ class S1C33Periph(private val s: S1C33State) {
     }
 
     fun read8(a: Int): Int {
+        if (s.dev.isMix) return mixRead(a)
         if (a == 0x300380) {
             val p06 = if (s.debugStrap == s.dev.debugStrapHigh) 0x40 else 0x00
             var v = (0x07 or p06) and (s.btnMask and 7).inv()
@@ -475,7 +489,8 @@ class S1C33Periph(private val s: S1C33State) {
         val newly = mask and s.btnMask.inv() and 7
         s.btnMask = mask
         if (newly != 0) {
-            setIob(0x300280, iob(0x300280) or newly)
+            val reg = if (s.dev.isMix) 0x30034A else 0x300280
+            setIob(reg, iob(reg) or newly)
             itcScan()
         }
     }
@@ -524,6 +539,11 @@ class S1C33Periph(private val s: S1C33State) {
         s.pendingIrq = 0
         s.pendingLevel = 0
         s.wakeReq = false
+
+        if (s.dev.isMix) {
+            mixIrqs()
+            return
+        }
 
         // Port interrupts 0-3 -> vectors 16-19
         val portAct = iob(0x300270) and iob(0x300280) and 0x0F
@@ -582,6 +602,177 @@ class S1C33Periph(private val s: S1C33State) {
 
     fun nfcFieldEdge() {
         setIob(0x3002A9, iob(0x3002A9) or 0x10)
+        itcScan()
+    }
+
+    // ---- Tamagotchi M!x (S1C33L27) Peripherals (ported from TamaNest tc_mix.inc) ----
+
+    private fun mixIrEnabled(): Boolean =
+        (iob(0x301170) and 1) != 0 && (iob(0x30117A) and 2) != 0 && (iob(0x300E14) and 1) != 0
+
+    private fun mixIrqs() {
+        if ((iob(0x30034A) and iob(0x300348) and 7) != 0) itcConsider(16, iob(0x300210) and 7)
+        if ((iob(0x30116C) and iob(0x30116A) and 2) != 0) itcConsider(26, iob(0x30021A) and 7)
+        if ((iob(0x30117C) and iob(0x30117A) and 2) != 0) itcConsider(27, iob(0x30021B) and 7)
+        if (mixIrEnabled() && (iob(0x300E10) and (iob(0x300E14) ushr 4) and 3) != 0) {
+            itcConsider(34, iob(0x300222) and 7)
+        }
+        for (i in 0 until 6) {
+            val a = 0x301100 + 16 * i
+            if ((iob(a + 8) and iob(a + 9) and 1) != 0) {
+                itcConsider(30 + (i and 1), iob(0x30021E + (i and 1)) and 7)
+            }
+        }
+        if ((iob(0x301304) and 2) != 0 && s.mixAdcLeft == 0) itcConsider(32, iob(0x300220) and 7)
+        if ((iob(0x301900) and iob(0x301904) and 1) != 0) itcConsider(33, iob(0x300221) and 7)
+    }
+
+    private fun mixRead(a: Int): Int {
+        if (a == 0x300E12) {
+            setIob(0x300E10, iob(0x300E10) and 2.inv())
+            itcScan()
+        }
+        if (a == 0x300306) return (iob(a) or 8) and 0xFF
+        if (a == 0x300302) return ((iob(a) and 0x1C.inv()) or (((s.btnMask.inv()) and 7) shl 2)) and 0xFF
+        if (a == 0x301300) return s.mixBatAdc and 0xFF
+        if (a == 0x301301) return (s.mixBatAdc ushr 8) and 0xFF
+        if (a in 0x300A00..0x300A0A) return iob(0x301900 + 4 * (a - 0x300A00))
+        return iob(a)
+    }
+
+    private fun mixWrite(aIn: Int, vIn: Int) {
+        var a = aIn
+        var v = vIn and 0xFF
+        if (a in 0x300A00..0x300A0A) {
+            a = 0x301900 + 4 * (a - 0x300A00)
+        }
+        if (a == 0x300E10) {
+            setIob(a, (iob(a) and 3) or (v and 0xFC))
+            return
+        }
+        if (a == 0x300E11) {
+            if (mixIrEnabled()) {
+                val peer = s.linkPeer
+                if (peer != null) {
+                    s.link.bytesTx++
+                    peer.receiveIrBytes(byteArrayOf(v.toByte()))
+                }
+            }
+            setIob(0x300E10, iob(0x300E10) and 1.inv())
+            s.mixTxLeft = 2600
+        }
+        if (a == 0x301170) {
+            if ((v and 1) == 0 || (v and 2) != 0) {
+                s.mixIrTimerAcc = 0
+                s.mixTxLeft = 0
+                setIob(0x300E10, 1)
+            }
+            v = v and 2.inv()
+        }
+        if (a == 0x30117C || a == 0x30034A || a == 0x30116C || a == 0x301900 ||
+            (a in 0x301100..0x30115F && (a and 15) == 8)
+        ) {
+            setIob(a, iob(a) and v.inv())
+            itcScan()
+            return
+        }
+        if (a in 0x301100..0x30115F && (a and 15) == 6 && (v and 2) != 0) {
+            s.mixT8Acc[(a - 0x301100) / 16] = 0
+            v = v and 2.inv()
+        }
+        if (a == 0x301160 && (v and 2) != 0) s.mixSoundAcc = 0
+        if (a == 0x301190) v = v and 2.inv()
+        if (a == 0x301304) {
+            s.mixAdcLeft = if ((v and 2) != 0) 2048 else 0
+        }
+        setIob(a, v)
+        if (a == 0x301304 || a == 0x300348 || a == 0x301904) itcScan()
+        if (a in 0x301180..0x30118F) mixToneUpdate()
+    }
+
+    private fun mixPeriod(i: Int): Long {
+        if (i == 7) {
+            if ((iob(0x301170) and 1) == 0) return 0L
+            val reload = 1L + (iob(0x301178) or (iob(0x301179) shl 8)).toLong()
+            return reload shl (iob(0x301171) and 15)
+        }
+        if (i == 6) {
+            if ((iob(0x301160) and 1) == 0) return 0L
+            val reload = 1L + (iob(0x301168) or (iob(0x301169) shl 8)).toLong()
+            return reload shl (iob(0x301161) and 15)
+        }
+        val a = 0x301100 + 16 * i
+        if ((iob(a + 6) and 1) == 0) return 0L
+        return (1L + iob(a + 2).toLong()) shl (iob(a) and 15)
+    }
+
+    fun mixToneHz(): Float {
+        if ((iob(0x301180) and 1) == 0) return 0f
+        val ca = iob(0x301186) or (iob(0x301187) shl 8)
+        val cb = iob(0x301188) or (iob(0x301189) shl 8)
+        if (ca == 0 || ca >= cb) return 0f
+        val div = 1L shl (iob(0x301181) and 15)
+        val hz = (s.activeMclkHz() / div.toDouble() / (1 + cb).toDouble()).toFloat()
+        return if (hz in 20f..12000f) hz else 0f
+    }
+
+    private fun mixToneUpdate() {
+        val freq = mixToneHz()
+        val on = if (freq > 0f) 1 else 0
+        if (on == s.toneOn && (on == 0 || freq == s.toneFreq)) return
+        s.toneOn = on
+        s.toneFreq = freq
+        val idx = s.toneEvW and (S1C33Consts.TONE_EV_N - 1)
+        s.toneEvCyc[idx] = s.cycles
+        s.toneEvFreq[idx] = freq
+        s.toneEvOn[idx] = on.toByte()
+        s.toneEvW++
+    }
+
+    private fun mixTick(cycles: Int) {
+        if (mixIrEnabled()) {
+            if (cycles >= s.mixTxLeft) {
+                s.mixTxLeft = 0
+                setIob(0x300E10, iob(0x300E10) or 1)
+            } else {
+                s.mixTxLeft -= cycles
+            }
+            if ((iob(0x300E14) and 0x20) != 0 && (iob(0x300E10) and 2) == 0 && s.link.rxPending()) {
+                val b = s.link.rxByte()
+                if (b >= 0) {
+                    setIob(0x300E12, b)
+                    setIob(0x300E10, iob(0x300E10) or 2)
+                }
+            }
+        }
+        if (s.mixAdcLeft > 0) {
+            s.mixAdcLeft = if (cycles >= s.mixAdcLeft) 0 else s.mixAdcLeft - cycles
+        }
+        val cycL = cycles.toLong()
+        for (i in 0..7) {
+            val period = mixPeriod(i)
+            if (period <= 0L) continue
+            val accOld = when (i) {
+                7 -> s.mixIrTimerAcc.toLong() and 0xFFFFFFFFL
+                6 -> s.mixSoundAcc.toLong() and 0xFFFFFFFFL
+                else -> s.mixT8Acc[i].toLong() and 0xFFFFFFFFL
+            }
+            var n = accOld + cycL
+            if (n >= period) {
+                when (i) {
+                    7 -> setIob(0x30117C, iob(0x30117C) or 2)
+                    6 -> setIob(0x30116C, iob(0x30116C) or 2)
+                    else -> setIob(0x301108 + i * 16, iob(0x301108 + i * 16) or 1)
+                }
+                n %= period
+            }
+            when (i) {
+                7 -> s.mixIrTimerAcc = n.toInt()
+                6 -> s.mixSoundAcc = n.toInt()
+                else -> s.mixT8Acc[i] = n.toInt()
+            }
+        }
+        mixToneUpdate()
         itcScan()
     }
 
@@ -732,6 +923,10 @@ class S1C33Periph(private val s: S1C33State) {
         inTick = true
         try {
             rtcTick(cycles)
+            if (s.dev.isMix) {
+                mixTick(cycles)
+                return
+            }
             if (s.irTxReadyAt != 0L && s.cycles >= s.irTxReadyAt) {
                 s.irTxReadyAt = 0L
                 irTxDoneRaise()

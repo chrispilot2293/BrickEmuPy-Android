@@ -6,6 +6,8 @@ import com.brickemupy.android.cores.KotlinColorCore
 import com.brickemupy.android.cores.capybara.CapybaraColorCore
 import com.brickemupy.android.cores.nijiiro.NijiiroColorCore
 import com.brickemupy.android.cores.s1c33.S1C33ColorCore
+import com.brickemupy.android.cores.smart.SmartColorCore
+import com.brickemupy.android.cores.t7.T7ColorCore
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,10 +24,12 @@ interface TamaColorCallbacks {
 }
 
 /**
- * 100% Pure-Kotlin (ART) 60 FPS runner for ALL Color Series Tamagotchis:
- *  - S1C33 (Plus Color, Hexagontchi, iD, iD Melody, iD L, P's + VDP, 4U, 4U+ + IR/NFC Link)
- *  - GPBT03 ARM926 (Tamagotchi ON / Meets)
- *  - Sonix Cortex-M3 (Tamagotchi Paradise + Rotary Zoom Dial + UART Link + PCM Audio)
+ * 100% Pure-Kotlin (ART) 60 FPS runner for ALL Color & Advanced Series Tamagotchis:
+ *  - S1C33 (Plus Color, Hexagontchi, iD, iD Melody, iD L, P's + VDP, 4U, 4U+, M!x + IR/NFC Link)
+ *  - GPBT03 ARM926 (Tamagotchi ON / Meets + IR Link with ON/Meets/M!x)
+ *  - Sonix Cortex-M3 (Tamagotchi Paradise + Rotary Zoom Dial + UART Link, Tamagotchi Pix)
+ *  - GeneralPlus T7 6502 (TamaTown Tama-Go & Tamagotchi Friends + BUMP Link)
+ *  - GeneralPlus GPL951 u'nSP 2.0 (Tamagotchi Smart + 4-Corner Capacitive Touch + Sound Link)
  */
 class TamaColorSession {
     companion object {
@@ -61,6 +65,12 @@ class TamaColorSession {
                     NijiiroColorCore.create(romPath = romPath, savPath = savPath)
                 "paradise", "sonix", "sonix_cm3", "capybara" ->
                     CapybaraColorCore.create(romPath = romPath, savPath = savPath, onProgress = onProgress)
+                "pix", "sonix_pix" ->
+                    CapybaraColorCore.create(romPath = romPath, savPath = savPath, onProgress = onProgress, forcePix = true)
+                "tamago", "tama_go", "friends", "t7", "t7_6502" ->
+                    T7ColorCore.create(modelId = deviceKey.lowercase(), romPath = romPath, savPath = savPath)
+                "smart", "unsp_smart", "gpl951" ->
+                    SmartColorCore.create(romPath = romPath, savPath = savPath)
                 else ->
                     S1C33ColorCore.create(deviceKey = deviceKey, romPath = romPath, savPath = savPath)
             }
@@ -104,6 +114,30 @@ class TamaColorSession {
         activeCore.get()?.hasVdpAttached() ?: false
     }
 
+    fun setTouchState(touchMask: Int) {
+        synchronized(coreLock) {
+            activeCore.get()?.setTouchState(touchMask)
+        }
+    }
+
+    fun setLcdPalette(activeArgb: Int, bgArgb: Int) {
+        synchronized(coreLock) {
+            activeCore.get()?.setLcdPalette(activeArgb, bgArgb)
+        }
+    }
+
+    /**
+     * Triggers one full Paradise zoom level change (5 rapid rotary dial ticks) from a swipe gesture
+     * on the SVG zoom dial: [direction] > 0 = swipe up (Zoom In), [direction] < 0 = swipe down (Zoom Out).
+     */
+    fun triggerDialZoomStep(direction: Int) {
+        if (direction == 0) return
+        val delta = if (direction > 0) +5 else -5
+        synchronized(coreLock) {
+            activeCore.get()?.setDialEvent(delta, false)
+        }
+    }
+
     fun start(
         deviceKey: String,
         romPath: String,
@@ -122,9 +156,13 @@ class TamaColorSession {
             val hint = when (deviceKey.lowercase()) {
                 "on_meets", "on", "meets", "gpbt03" -> "Verify the 8 MB Tamagotchi ON / Meets ROM dump."
                 "paradise", "sonix", "sonix_cm3", "capybara" -> "Verify the Sonix Tamagotchi Paradise flash dump."
+                "pix", "sonix_pix" -> "Verify the 4 MB / 8 MB Tamagotchi Pix flash dump."
+                "tamago", "tama_go", "friends", "t7", "t7_6502" -> "Verify the 640 KB Tama-Go or 768 KB Friends ROM dump."
+                "smart", "unsp_smart", "gpl951" -> "Verify the Tamagotchi Smart SPI flash dump (GP-SPIF-HEADER--)."
+                "mix" -> "Verify the 8 MB Tamagotchi M!x flash dump."
                 else -> "Verify the 4 MB or 8 MB S1C33 firmware dump."
             }
-            cb.onError("Could not initialize Color Tamagotchi ($deviceKey). $hint")
+            cb.onError("Could not initialize Tamagotchi ($deviceKey). $hint")
             return false
         }
 
@@ -292,6 +330,7 @@ class TamaColorSession {
     }
 
     private fun mapButtonBit(lower: String): Int = when {
+        lower == "btnhome" || lower == "home" -> 1
         lower == "btna" || lower == "a" || lower.contains("left") -> 1
         lower == "btnb" || lower == "b" || lower.contains("center") || lower.contains("middle") -> 2
         lower == "btnc" || lower == "c" || lower.contains("right") -> 4

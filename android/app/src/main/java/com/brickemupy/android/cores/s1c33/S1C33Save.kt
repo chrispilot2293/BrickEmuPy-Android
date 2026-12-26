@@ -277,7 +277,7 @@ object S1C33Save {
 
         // Calculate exact buffer size:
         // Header (52) + CPU/state (~512) + RAMs (32K + 12K + 4K + 8K = 56K) + LCD GRAM (42768) + PN512 (~1K) + CRC32 (4)
-        val cap = 128 * 1024
+        val cap = 192 * 1024
         val buf = ByteBuffer.allocate(cap).order(ByteOrder.LITTLE_ENDIAN)
 
         // Header
@@ -413,6 +413,15 @@ object S1C33Save {
         buf.putLong(s.nfcProbeUntil)
         buf.putLong(s.nfcTagSeenAt)
         buf.putInt(s.nfcProbeOn)
+
+        if (s.dev.isMix && s.mixRam.size == 0x8000) {
+            buf.put(s.mixRam)
+            for (i in 0 until 6) buf.putInt(s.mixT8Acc[i])
+            buf.putInt(s.mixSoundAcc)
+            buf.putInt(s.mixIrTimerAcc)
+            buf.putInt(s.mixAdcLeft)
+            buf.putInt(s.mixTxLeft)
+        }
 
         val payloadLen = buf.position()
         val checksum = crc32(buf.array(), 0, payloadLen)
@@ -571,6 +580,15 @@ object S1C33Save {
             s.nfcProbeUntil = buf.long
             s.nfcTagSeenAt = buf.long
             s.nfcProbeOn = buf.int
+
+            if (s.dev.isMix && s.mixRam.size == 0x8000 && buf.remaining() >= 0x8000 + 40) {
+                buf.get(s.mixRam)
+                for (i in 0 until 6) s.mixT8Acc[i] = buf.int
+                s.mixSoundAcc = buf.int
+                s.mixIrTimerAcc = buf.int
+                s.mixAdcLeft = buf.int
+                s.mixTxLeft = buf.int
+            }
 
             buf.remaining() == 0
         }.getOrDefault(false)

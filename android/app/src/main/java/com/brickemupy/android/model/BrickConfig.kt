@@ -64,7 +64,19 @@ data class BrickGameEntry(
     val isColorTama: Boolean
         get() = core.equals("S1C33", ignoreCase = true) ||
             core.equals("GPBT03", ignoreCase = true) ||
-            core.equals("SONIX_CM3", ignoreCase = true)
+            core.equals("SONIX_CM3", ignoreCase = true) ||
+            core.equals("SONIX_PIX", ignoreCase = true) ||
+            core.equals("T7_6502", ignoreCase = true) ||
+            core.equals("UNSP_SMART", ignoreCase = true)
+
+    val isTouchScreenTama: Boolean
+        get() = core.equals("UNSP_SMART", ignoreCase = true)
+
+    val isPixTama: Boolean
+        get() = core.equals("SONIX_PIX", ignoreCase = true)
+
+    val isMonochromeT7: Boolean
+        get() = core.equals("T7_6502", ignoreCase = true)
 
     val isPsTama: Boolean
         get() = fileName.equals("TamagotchiPs.brick", ignoreCase = true) ||
@@ -76,16 +88,34 @@ data class BrickGameEntry(
     val isParadiseTama: Boolean
         get() = core.equals("SONIX_CM3", ignoreCase = true)
 
+    private val resolvedColorKeyLower: String
+        get() = (colorDeviceKeyOverride
+            ?: rawConfigJson?.get("tamaemu_device")?.toString()?.trim('"')
+            ?: "").lowercase()
+
     /**
      * Hardware link protocol family supported by this handheld, or null if the device
      * has no hardware linking capability (e.g. Tamagotchi P1, P2, Angel, Morino, Umino,
-     * Mothra, Genjintch, Yasashii, Mini, ON/Meets BLE, Brick Games, LCD Games).
+     * Mothra, Genjintch, Yasashii, Mini, Tama-Go, Pix, Brick Games, LCD Games).
      */
     val linkProtocolKey: String?
         get() = when {
-            core.equals("S1C33", ignoreCase = true) -> "S1C33"
-            core.equals("SPLB32", ignoreCase = true) -> "SPLB32"
+            // M!x and ON/Meets share IR UART protocol so ON/Meets <-> ON/Meets, M!x <-> M!x, and ON/Meets <-> M!x all link!
+            core.equals("GPBT03", ignoreCase = true) -> "IR_MIX_MEETS"
+            core.equals("S1C33", ignoreCase = true) && resolvedColorKeyLower == "mix" -> "IR_MIX_MEETS"
+            // 4U / 4U+ link via PN512 NFC/BUMP
+            core.equals("S1C33", ignoreCase = true) && (resolvedColorKeyLower == "4u" || resolvedColorKeyLower == "4uplus") -> "NFC_4U"
+            // Plus Color, Hexagontchi, iD, iD Melody, iD L, P's link via S1C33 IR
+            core.equals("S1C33", ignoreCase = true) -> "S1C33_IR"
+            // Tamagotchi Friends links via RF/NFC BUMP (Tama-Go uses figure bridge, not peer link)
+            core.equals("T7_6502", ignoreCase = true) && (resolvedColorKeyLower == "friends" || fileName.contains("Friends", ignoreCase = true)) -> "NFC_FRIENDS"
+            // Tamagotchi Smart links via acoustic sound modem
+            core.equals("UNSP_SMART", ignoreCase = true) -> "SOUND_SMART"
+            // Tamagotchi Paradise links via UART
             core.equals("SONIX_CM3", ignoreCase = true) -> "SONIX_CM3"
+            // Connection V3 & Uratama link via SPLB32 IR
+            core.equals("SPLB32", ignoreCase = true) -> "SPLB32"
+            // Digimon V-Pets link via 2-prong CON_DGM
             rawConfigJson?.get("peripherals")?.let { p ->
                 runCatching { p.jsonObject.containsKey("CON_DGM") }.getOrDefault(false)
             } == true -> "CON_DGM"
@@ -114,13 +144,18 @@ object GameNameFormatter {
         "tamagotchipluscolorhexagontchi" to (114 to "Jul 2009 • Color"),
         "tamagotchiid" to (115 to "Nov 2009 • Color"),
         "tamagotchiidmelody" to (116 to "Jul 2010 • Color"),
-        "tamagotchiidl" to (117 to "Mar 2011 • Color"),
-        "tamagotchips" to (118 to "Nov 2012 • Color"),
-        "tamagotchi4u" to (119 to "Sep 2014 • Color"),
-        "tamagotchi4uplus" to (120 to "Jul 2015 • Color"),
-        "tamagotchimini2017" to (121 to "Oct 2017"),
-        "tamagotchion" to (122 to "Nov 2018 • Color"),
-        "tamagotchiparadise" to (123 to "Jul 2025 • Color")
+        "tamagotchitamago" to (117 to "Aug 2010"),
+        "tamagotchiidl" to (118 to "Mar 2011 • Color"),
+        "tamagotchips" to (119 to "Nov 2012 • Color"),
+        "tamagotchifriends" to (120 to "Dec 2013"),
+        "tamagotchi4u" to (121 to "Sep 2014 • Color"),
+        "tamagotchi4uplus" to (122 to "Jul 2015 • Color"),
+        "tamagotchimix" to (123 to "Jul 2016 • Color"),
+        "tamagotchimini2017" to (124 to "Oct 2017"),
+        "tamagotchion" to (125 to "Nov 2018 • Color"),
+        "tamagotchipix" to (126 to "Jul 2021 • Color"),
+        "tamagotchismart" to (127 to "Nov 2021 • Color"),
+        "tamagotchiparadise" to (128 to "Jul 2025 • Color")
     )
 
     private val prettyTitles: Map<String, String> = mapOf(
@@ -130,11 +165,16 @@ object GameNameFormatter {
         "tamagotchipluscolorhexagontchi" to "Tamagotchi Plus Color Hexagontchi",
         "tamagotchiid" to "Tamagotchi iD",
         "tamagotchiidmelody" to "Tamagotchi iD Melody",
+        "tamagotchitamago" to "TamaTown Tama-Go",
         "tamagotchiidl" to "Tamagotchi iD L",
         "tamagotchips" to "Tamagotchi P's",
+        "tamagotchifriends" to "Tamagotchi Friends",
         "tamagotchi4u" to "Tamagotchi 4U",
         "tamagotchi4uplus" to "Tamagotchi 4U+",
+        "tamagotchimix" to "Tamagotchi M!x",
         "tamagotchion" to "Tamagotchi ON / Meets",
+        "tamagotchipix" to "Tamagotchi Pix",
+        "tamagotchismart" to "Tamagotchi Smart",
         "tamagotchiparadise" to "Tamagotchi Paradise"
     )
 

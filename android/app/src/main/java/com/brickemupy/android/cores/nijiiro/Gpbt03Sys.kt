@@ -1262,6 +1262,87 @@ class Gpbt03Sys(flashImage: ByteArray) : ArmBus {
 
     // --- Interrupts, Time Advancement & GPIO Buttons -------------------------
 
+    // ---- IR UART (0xC006_0000, IRQ 14) for ON/Meets <-> ON/Meets and ON/Meets <-> M!x ----
+    @Volatile
+    var irLinkActive: Boolean = false
+    @Volatile
+    var onIrTxByte: ((Byte) -> Unit)? = null
+    private val uartRxLock = Any()
+    private val uartRxBuf = ByteArray(256)
+    private var uartRxHead: Int = 0
+    private var uartRxCount: Int = 0
+    private var uartTxFreeSec: Double = 0.0
+
+    fun enqueueIrRxBytes(data: ByteArray) {
+        if (data.isEmpty()) return
+        synchronized(uartRxLock) {
+            for (b in data) {
+                if (uartRxCount >= uartRxBuf.size) break
+                uartRxBuf[(uartRxHead + uartRxCount) and 255] = b
+                uartRxCount++
+            }
+        }
+    }
+
+    fun clearIrFifo() {
+        synchronized(uartRxLock) {
+            uartRxHead = 0
+            uartRxCount = 0
+        }
+        uartTxFreeSec = 0.0
+    }
+
+    private fun uartByteSec(): Double {
+        val div = (reg(UART_BASE + 0x0C) and 0xFFFF).let { if (it == 0) 0x341 else it }
+        return div.toDouble() * 10.0 / 96_000_000.0
+    }
+
+    private fun uartTxCount(): Int {
+        val bc = uartByteSec()
+        if (uartTxFreeSec <= now || bc <= 0.0) return 0
+        val rem = uartTxFreeSec - now
+        return (((rem / bc) + 0.999999).toInt() - 1).coerceAtLeast(0)
+    }
+
+    private fun uartStatus(): Int {
+        val ctl = reg(UART_BASE + 0x08)
+        val txN = uartTxCount()
+        val rxN = synchronized(uartRxLock) { uartRxCount }
+        var v = 0
+        v = v or if (uartTxFreeSec <= now) 0x80 else 0x08
+        if (txN >= 16) v = v or 0x20
+        if (txN < 8) v = v or 0x4000
+        if (rxN == 0) {
+            v = v or 0x10
+        } else {
+            if ((ctl and 0x8000) != 0) v = v or 0x8000
+            if ((ctl and 0x2000) != 0) v = v or 0x2000
+        }
+        return v
+    }
+
+    private fun uartReadByte(): Int = synchronized(uartRxLock) {
+        if (uartRxCount == 0) return 0
+        val b = uartRxBuf[uartRxHead].toInt() and 0xFF
+        uartRxHead = (uartRxHead + 1) and 255
+        uartRxCount--
+        b
+    }
+
+    private fun uartWriteByte(b: Int) {
+        val base = if (now > uartTxFreeSec) now else uartTxFreeSec
+        uartTxFreeSec = base + uartByteSec()
+        if (irLinkActive) {
+            onIrTxByte?.invoke(b.toByte())
+        }
+    }
+
+    private fun uartIrqLine(): Boolean {
+        val us = uartStatus()
+        val uc = reg(UART_BASE + 0x08)
+        return ((us and uc and 0xA000) != 0) || ((us and uc and 0x4000) != 0)
+    }
+
     fun pendingIrq(): Int {
         val mask = reg(INTC_MASK)
         if (rtcIrqLine() && ((mask ushr (32 - RTC_IRQ)) and 1) == 0) return RTC_IRQ
@@ -1273,6 +1354,7 @@ class Gpbt03Sys(flashImage: ByteArray) : ArmBus {
             }
         }
         if (anyTimer && ((mask ushr (32 - TIMER_IRQ)) and 1) == 0) return TIMER_IRQ
+        if (uartIrqLine() && ((mask ushr (32 - 14)) and 1) == 0) return 14
         if (lcdIrqLine() && ((mask ushr (32 - LCD_IRQ)) and 1) == 0) return LCD_IRQ
         if (adcIrqLine() && ((mask ushr (32 - ADC_IRQ)) and 1) == 0) return ADC_IRQ
         return 0
@@ -1378,12 +1460,12 @@ class Gpbt03Sys(flashImage: ByteArray) : ArmBus {
     // --- MMIO Dispatch -------------------------------------------------------
 
     private fun uartIrAccess(addr: Int) {
-        if (!infraredArmed) return
+        if (!infraredArmed || irLinkActive) return
         val off = addr - UART_BASE
         if (off >= 0 && off < UART_SIZE && isUartIrReg(off and 3.inv())) {
             infraredArmed = false
             infraredUsed = true
-            stop = true
+            // Do not force-stop emulation; allow IR protocol to run or time out gracefully
         }
     }
 
@@ -1392,6 +1474,8 @@ class Gpbt03Sys(flashImage: ByteArray) : ArmBus {
         val word = addr and 3.inv()
         val old = reg(word)
         val v = when (word) {
+            UART_BASE -> uartReadByte()
+            UART_BASE + 0x10 -> uartStatus()
             CLOCK_STATUS -> if ((reg(CLOCK_SWITCH) and 0x8000) != 0) 2 else 1
             0xC015_0004.toInt() -> old and 0x8.inv()
             0xC015_000C.toInt() -> flash.rx
@@ -1435,6 +1519,11 @@ class Gpbt03Sys(flashImage: ByteArray) : ArmBus {
         mmioWrites++
         val old = reg(word)
         val nw = (old and mask.inv()) or ((value shl sh) and mask)
+
+        if (word == UART_BASE) {
+            uartWriteByte(value and 0xFF)
+            return
+        }
 
         val off = word - TIMER_BASE
         if (off >= 0 && off < TIMER_COUNT * 0x20 && (off and 0x1F) == 0) {

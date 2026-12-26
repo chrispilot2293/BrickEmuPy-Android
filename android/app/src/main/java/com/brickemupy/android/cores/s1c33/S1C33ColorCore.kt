@@ -36,6 +36,7 @@ class S1C33ColorCore private constructor(
             if (!romFile.isFile) return null
 
             val state = S1C33State(profile)
+            state.rom.fill(0xFF.toByte())
             val got = runCatching {
                 FileInputStream(romFile).use { fis ->
                     var total = 0
@@ -113,11 +114,14 @@ class S1C33ColorCore private constructor(
 
         val keepSleepClear = (state.stayAwake || (state.rtcMult > 1 && dev.wakePressLost)) && dev.hasSleepFlag
         val sleepOff = dev.sleepFlag - dev.a0ramBase
+        val mixSleepOff = if (dev.isMix && state.stayAwake) mixSleepRamOffset() else -1
 
         while (state.emuSecs < targetEmuSecs && state.cycles < maxCyc && !state.stopped) {
             cpu.step()
             if (keepSleepClear) {
                 state.a0ram[sleepOff] = 0
+            } else if (mixSleepOff >= 0 && mixSleepOff < state.a0ram.size) {
+                state.a0ram[mixSleepOff] = 0
             }
             val elapsed = state.cycles - state.lastTick
             if (elapsed >= 256L) {
@@ -173,6 +177,21 @@ class S1C33ColorCore private constructor(
             }
         }
         return audioBuilder.drain()
+    }
+
+    private fun mixSleepRamOffset(): Int {
+        val rv = (state.rom[0].toInt() and 0xFF) or
+            ((state.rom[1].toInt() and 0xFF) shl 8) or
+            ((state.rom[2].toInt() and 0xFF) shl 16) or
+            ((state.rom[3].toInt() and 0xFF) shl 24)
+        return when (rv) {
+            0x02119334 -> 0x2DFC // 20th Anniversary
+            0x0211C794, 0x0211DC7C -> 0x2BA4 // Dream V1 / V2
+            0x02131190 -> 0x2E00 // Gift
+            0x02112D94, 0x02112D78 -> 0x2B9C // Melody / Spacey
+            0x0211D2D8 -> 0x2BC0 // Sanrio
+            else -> -1
+        }
     }
 
     private fun renderPiezoPcm(mclk: Double): ShortArray? {
@@ -256,7 +275,16 @@ class S1C33ColorCore private constructor(
 
     override fun setNfcTouch(on: Boolean) {
         if (state.dev.nfcPn512) {
-            state.pn512.probeSet(on)
+            val peer = state.linkPeer
+            if (peer != null) {
+                // Linked 4U <-> 4U+ BUMP: wake both PN512 field detectors cleanly without fighting local tag
+                if (on) {
+                    periph.nfcFieldEdge()
+                    peer.receiveNfcPayload(byteArrayOf(0xFF.toByte(), 0x42, 0x55, 0x4D, 0x50))
+                }
+            } else {
+                state.pn512.probeSet(on)
+            }
         }
     }
 
@@ -270,6 +298,9 @@ class S1C33ColorCore private constructor(
         state.linkPeer = peer
         if (peer == null) {
             state.link.reset()
+        } else if (state.dev.nfcPn512) {
+            // Wake PN512 field detector when two 4U / 4U+ devices pair in dual-device link mode
+            periph.nfcFieldEdge()
         }
     }
 
@@ -279,6 +310,11 @@ class S1C33ColorCore private constructor(
 
     override fun receiveNfcPayload(data: ByteArray) {
         if (!state.dev.nfcPn512 || data.isEmpty()) return
+        // Virtual BUMP field-wake signal from linked peer 4U / 4U+
+        if (data.size == 5 && data[0] == 0xFF.toByte() && data[1] == 0x42.toByte() && data[2] == 0x55.toByte()) {
+            periph.nfcFieldEdge()
+            return
+        }
         // TAMAGO item download blob -> arm in-process 4U phone NFC-DEP/LLCP/SNEP target
         if (data.size >= 0x60 && isTamagoHeader(data)) {
             state.nfcVPeer = S1C33NfcPeer(data)
@@ -287,6 +323,7 @@ class S1C33ColorCore private constructor(
         }
         // Live peer-to-peer NFC RF frame from another S1C33ColorCore
         state.link.enqueueNfcFrame(data, addCrc = true)
+        periph.nfcFieldEdge()
     }
 
     private fun isTamagoHeader(data: ByteArray): Boolean {

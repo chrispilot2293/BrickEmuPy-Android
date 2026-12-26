@@ -31,7 +31,7 @@ data class CustomTamaSession(
 )
 
 data class AppPreferencesState(
-    val lastGameId: String = "5309350f-016e-420a-b04d-38dca5d5a303",
+    val lastGameId: String = DEFAULT_FIRST_RUN_GAME_ID,
     val lcdStyle: LcdStyleConfig = LcdStyleConfig(),
     val deviceLcdStyles: Map<String, LcdStyleConfig> = emptyMap(),
     val globalControls: GlobalControlSettings = GlobalControlSettings(),
@@ -54,10 +54,14 @@ data class AppPreferencesState(
     val keepRunningScreenOff: Boolean = false,
     val keepColorDisplayAwake: Boolean = false,
     val attentionCallNotifications: Boolean = false,
-    val customSessions: List<CustomTamaSession> = emptyList()
+    val customSessions: List<CustomTamaSession> = emptyList(),
+    val onboardingCompleted: Boolean = false
 ) {
     companion object {
         const val E23_BRICK_GAME_ID = "5309350f-016e-420a-b04d-38dca5d5a303"
+        const val DEFAULT_FIRST_RUN_GAME_ID = "5864af73-ddd9-4dcd-a5e7-2fa64a4a6c5a" // Tamagotchi P1 JP
+        const val URATAMA_GAME_ID = "89fe2277-319d-41a1-b7c7-b568a8e64727"
+        const val URATAMA_DEFAULT_PIXEL_COLOR = 0xFF2F857CL // #2F857C teal
     }
 
     fun vdpPathsFor(gameId: String?): List<String> {
@@ -71,6 +75,12 @@ data class AppPreferencesState(
             deviceLcdStyles[gameId]?.let { return it }
             if (gameId == E23_BRICK_GAME_ID) {
                 return lcdStyle.copy(shadowEnabled = false)
+            }
+            if (gameId == URATAMA_GAME_ID || gameId.startsWith("${URATAMA_GAME_ID}__")) {
+                return lcdStyle.copy(
+                    activePixelColor = URATAMA_DEFAULT_PIXEL_COLOR,
+                    useDynamicMaterialColor = false
+                )
             }
         }
         return lcdStyle
@@ -126,6 +136,7 @@ class SettingsStore(private val context: Context) {
         val KEEP_COLOR_DISPLAY_AWAKE = booleanPreferencesKey("keep_color_display_awake")
         val ATTENTION_CALL_NOTIFICATIONS = booleanPreferencesKey("attention_call_notifications")
         val CUSTOM_SESSIONS_JSON = stringPreferencesKey("custom_sessions_json")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
     val stateFlow: Flow<AppPreferencesState> = context.dataStore.data.map { prefs ->
@@ -166,7 +177,7 @@ class SettingsStore(private val context: Context) {
         } ?: emptyList()
 
         AppPreferencesState(
-            lastGameId = prefs[Keys.LAST_GAME_ID] ?: "5309350f-016e-420a-b04d-38dca5d5a303",
+            lastGameId = prefs[Keys.LAST_GAME_ID] ?: AppPreferencesState.DEFAULT_FIRST_RUN_GAME_ID,
             lcdStyle = lcdStyle,
             deviceLcdStyles = deviceLcdStyles,
             globalControls = globalControls,
@@ -189,7 +200,8 @@ class SettingsStore(private val context: Context) {
             keepRunningScreenOff = prefs[Keys.KEEP_RUNNING_SCREEN_OFF] ?: false,
             keepColorDisplayAwake = prefs[Keys.KEEP_COLOR_DISPLAY_AWAKE] ?: false,
             attentionCallNotifications = prefs[Keys.ATTENTION_CALL_NOTIFICATIONS] ?: false,
-            customSessions = customSessions
+            customSessions = customSessions,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
         )
     }
 
@@ -409,6 +421,36 @@ class SettingsStore(private val context: Context) {
             }?.toMutableMap() ?: mutableMapOf()
             current.remove(gameId)
             prefs[Keys.ROM_OVERRIDES_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun setRomOverrides(overrides: Map<String, String>) {
+        if (overrides.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.ROM_OVERRIDES_JSON]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            }?.toMutableMap() ?: mutableMapOf()
+            current.putAll(overrides)
+            prefs[Keys.ROM_OVERRIDES_JSON] = json.encodeToString(current)
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    suspend fun mergeCustomSessions(sessions: List<CustomTamaSession>) {
+        if (sessions.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_SESSIONS_JSON]?.let {
+                runCatching { json.decodeFromString<List<CustomTamaSession>>(it) }.getOrNull()
+            }?.toMutableList() ?: mutableListOf()
+            for (s in sessions) {
+                if (current.none { it.sessionId == s.sessionId }) {
+                    current.add(s)
+                }
+            }
+            prefs[Keys.CUSTOM_SESSIONS_JSON] = json.encodeToString(current)
         }
     }
 }

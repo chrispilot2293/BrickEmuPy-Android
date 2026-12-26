@@ -381,7 +381,7 @@ class BrickEmuUnitTest {
                 uniquePaths.add(ap)
             }
         }
-        assertEquals("Expected all 76 unique custom shells registered", 76, uniquePaths.size)
+        assertEquals("Expected all 88 unique custom shells registered", 88, uniquePaths.size)
     }
 
     @Test
@@ -533,16 +533,101 @@ class BrickEmuUnitTest {
                 rawConfigJson = raw
             )
         }
-        // Non-linking devices (P1, P2, Angel, Morino, Umino, ON/Meets, Brick Games) must hide Link icon
+        // Non-linking devices (P1, P2, Angel, Morino, Umino, Tama-Go, Pix, Brick Games) must hide Link icon
         assertTrue(!makeEntry("E0C6200", """{"peripherals":{"direct_input":{}}}""").supportsLinking)
         assertTrue(!makeEntry("HT943").supportsLinking)
         assertTrue(!makeEntry("GPL191X").supportsLinking)
-        assertTrue(!makeEntry("GPBT03").supportsLinking)
+        assertTrue(!makeEntry("SONIX_PIX").supportsLinking)
+        assertTrue(!makeEntry("T7_6502", """{"tamaemu_device":"tamago"}""").supportsLinking)
 
-        // Link-capable devices (Connection V3 / Uratama, Color S1C33, Paradise, Digimon CON_DGM)
+        // Link-capable devices (Connection V3 / Uratama, Color S1C33, M!x/ON/Meets IR, 4U NFC, Friends BUMP, Smart Sound, Paradise UART, Digimon CON_DGM)
         assertTrue(makeEntry("SPLB32").supportsLinking)
         assertTrue(makeEntry("S1C33").supportsLinking)
+        assertTrue(makeEntry("GPBT03").supportsLinking)
+        assertEquals("IR_MIX_MEETS", makeEntry("GPBT03").linkProtocolKey)
+        assertEquals("IR_MIX_MEETS", makeEntry("S1C33", """{"tamaemu_device":"mix"}""").linkProtocolKey)
+        assertEquals("NFC_4U", makeEntry("S1C33", """{"tamaemu_device":"4u"}""").linkProtocolKey)
+        assertEquals("NFC_4U", makeEntry("S1C33", """{"tamaemu_device":"4uplus"}""").linkProtocolKey)
+        assertEquals("NFC_FRIENDS", makeEntry("T7_6502", """{"tamaemu_device":"friends"}""").linkProtocolKey)
+        assertEquals("SOUND_SMART", makeEntry("UNSP_SMART").linkProtocolKey)
         assertTrue(makeEntry("SONIX_CM3").supportsLinking)
         assertTrue(makeEntry("E0C6200", """{"peripherals":{"CON_DGM":{}}}""").supportsLinking)
+    }
+
+    @Test
+    fun v35_defaultsAndUratamaPixelColor() {
+        val prefs = com.brickemupy.android.data.AppPreferencesState()
+        assertEquals(com.brickemupy.android.data.GameRepository.ID_P1_JP, prefs.lastGameId)
+        assertTrue(!prefs.onboardingCompleted)
+
+        val uraStyle = prefs.lcdStyleFor(com.brickemupy.android.data.GameRepository.ID_URATAMA)
+        assertEquals(0xFF2F857CL, uraStyle.activePixelColor)
+        assertTrue(!uraStyle.useDynamicMaterialColor)
+    }
+
+    @Test
+    fun v35_mixAndOnMeetsIrLinkCompatibilityAndState() {
+        val mixDev = com.brickemupy.android.cores.s1c33.S1C33Devices.find("mix")!!
+        assertTrue(mixDev.isMix)
+        assertEquals(0x02000000, mixDev.ttbrReset)
+        val mixState = com.brickemupy.android.cores.s1c33.S1C33State(mixDev)
+        val mem = com.brickemupy.android.cores.s1c33.S1C33Mem(
+            mixState,
+            com.brickemupy.android.cores.s1c33.S1C33Periph(mixState)
+        )
+        // 32 KiB L27 RAM mapped at 0x8000..0xFFFF
+        mem.write32(0x8000, 0x12345678)
+        assertEquals(0x12345678, mem.read32(0x8000))
+
+        // ON/Meets IR UART TX forwards cleanly to peer RX FIFO
+        val rxReceived = mutableListOf<Byte>()
+        val sys = com.brickemupy.android.cores.nijiiro.Gpbt03Sys(ByteArray(0x10000))
+        sys.irLinkActive = true
+        sys.onIrTxByte = { b -> rxReceived.add(b) }
+        sys.write32(0xC006_0008.toInt(), 0x1001)
+        sys.write32(0xC006_0000.toInt(), 0xA5)
+        assertEquals(listOf(0xA5.toByte()), rxReceived)
+
+        sys.enqueueIrRxBytes(byteArrayOf(0x5A))
+        assertEquals(0x5A, sys.read32(0xC006_0000.toInt()) and 0xFF)
+    }
+
+    @Test
+    fun v35_pixBoardRtcAndSmartUnspCpu() {
+        val pix = com.brickemupy.android.cores.capybara.PixBoard()
+        pix.syncClock(2026, 12, 26, 14, 30, 45)
+        pix.writeU32(0x4005_1000, 0x1234) // Readable sprite layer register
+        assertEquals(0x1234, pix.readU32(0x4005_1000))
+
+        // Smart u'nSP CPU: execute R1 = imm6 (0x9245 -> LD R1, 5)
+        val mem = IntArray(0x10000)
+        mem[0xFFF7] = 0x1000 // reset vector
+        mem[0x1000] = 0x9245 // op0=9 (LD), opa=1 (R1), op1=1 (imm6), imm=5
+        val cpu = com.brickemupy.android.cores.smart.UnspCpu(
+            busRead = { a -> mem[a and 0xFFFF] },
+            busWrite = { a, v -> mem[a and 0xFFFF] = v and 0xFFFF }
+        )
+        cpu.reset()
+        assertEquals(0x1000, cpu.lpc())
+        cpu.run(2)
+        assertEquals(5, cpu.r[com.brickemupy.android.cores.smart.UnspCpu.REG_R1])
+    }
+
+    @Test
+    fun v35_t7FriendsBumpAndArchiveRomMatcher() {
+        // Friends RF BUMP payload lengths
+        assertEquals(15, com.brickemupy.android.cores.t7.T7ColorCore.friendsPayloadLen(0x00))
+        assertEquals(28, com.brickemupy.android.cores.t7.T7ColorCore.friendsPayloadLen(0x10))
+
+        // Archive.org tamaroms.zip filename matcher covers all major generations cleanly
+        assertEquals(listOf(com.brickemupy.android.data.GameRepository.ID_P1_JP), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("P1JP.bin"))
+        assertEquals(listOf(com.brickemupy.android.data.GameRepository.ID_TAMAGO), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("TamaTown-Tama-Go.bin"))
+        assertEquals(listOf(com.brickemupy.android.data.GameRepository.ID_FRIENDS), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("TamagotchiFriends.bin"))
+        assertEquals(listOf(com.brickemupy.android.data.GameRepository.ID_MIX), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("M!xDreamV1JP.bin"))
+        assertEquals(listOf("${com.brickemupy.android.data.GameRepository.ID_IDL}__princess_spacy"), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("iDLPrincessSpacey.BIN"))
+        assertEquals(listOf("${com.brickemupy.android.data.GameRepository.ID_ON_MEETS}__wondergarden_en"), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("ONWonderGardenEN.bin"))
+        assertEquals(listOf("${com.brickemupy.android.data.GameRepository.ID_PIX}__party"), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("PixParty.BIN"))
+        assertEquals(listOf("${com.brickemupy.android.data.GameRepository.ID_SMART}__niziu"), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("SmartNiziu.bin"))
+        assertEquals(listOf("${com.brickemupy.android.data.GameRepository.ID_PARADISE}__neon_planets"), com.brickemupy.android.data.GameRepository.matchArchiveRomFilename("ParadiseNeonPlanets.bin"))
     }
 }

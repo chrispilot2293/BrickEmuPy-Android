@@ -20,7 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.OpenWith
@@ -48,6 +51,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -86,6 +90,8 @@ fun ControlsScreen(
     viewModel: EmulatorViewModel,
     onShareWearApk: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
+    onExportSaveBackup: () -> Unit = {},
+    onImportSaveBackup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -707,6 +713,83 @@ fun ControlsScreen(
                                 label = { Text(label) }
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Save States Backup, Archive.org ROM Pack & Setup Wizard Card
+        item {
+            Card(
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Save States Backup & ROM Pack", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Export all save states, EEPROMs, color flash saves, and custom sessions into a portable .zip backup so you can restore your Tamagotchis after clearing app data or switching phones.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onExportSaveBackup,
+                            modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.large
+                        ) {
+                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export Saves")
+                        }
+                        FilledTonalButton(
+                            onClick = onImportSaveBackup,
+                            modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.large
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Restore Saves")
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    if (uiState.romPackDownloadInProgress) {
+                        LinearProgressIndicator(
+                            progress = { (uiState.romPackDownloadPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "${uiState.romPackDownloadPercent}% • ${uiState.romPackDownloadStatus}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.primary
+                        )
+                    } else {
+                        FilledTonalButton(
+                            onClick = { viewModel.downloadArchiveRomPack(completeOnboardingAfter = false) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download Tamagotchi ROM Pack (Archive.org)")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { viewModel.reopenOnboarding() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open First-Run Setup Wizard")
                     }
                 }
             }

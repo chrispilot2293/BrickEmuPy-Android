@@ -1,0 +1,30 @@
+{
+    "id": "c0400002-6502-4d02-a002-000000000002",
+    "core": "T7_6502",
+    "clock": 3579545,
+    "face_path": "./assets/TamagotchiFriends.svg",
+    "credits": "Tamagotchi Friends 6502/GPLB52320A + BUMP NFC Kotlin core ported from WavieGotchi/TamaNest",
+    "mask_options": {
+        "rom_path": "./assets/TamagotchiFriends.bin",
+        "tamaemu_device": "friends"
+    },
+    "buttons": {
+        "btnA": {
+            "hot_keys": [65]
+        },
+        "btnB": {
+            "hot_keys": [83]
+        },
+        "btnC": {
+            "hot_keys": [68]
+        },
+        "btnNfc": {
+            "hot_keys": [78]
+        }
+    },
+    "display": {
+        "motion_blur": 0.0,
+        "ghost_segments": 0.0,
+        "shadow": 0
+    }
+}

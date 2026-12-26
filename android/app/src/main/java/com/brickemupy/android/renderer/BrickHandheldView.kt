@@ -83,13 +83,38 @@ class BrickHandheldView(context: Context) : View(context) {
             }
         }
 
+    var isTouchScreenMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (!value && activeLcdTouchPointers.isNotEmpty()) {
+                    activeLcdTouchPointers.clear()
+                    lastEmittedTouchMask = 0
+                    onTouchMaskChanged?.invoke(0)
+                }
+            }
+        }
+
     var onButtonPressed: ((String) -> Unit)? = null
     var onButtonReleased: ((String) -> Unit)? = null
+    var onTouchMaskChanged: ((Int) -> Unit)? = null
+    /** Paradise SVG zoom dial swipe callback: +1 = swipe up (Zoom In), -1 = swipe down (Zoom Out). */
+    var onDialSwipe: ((Int) -> Unit)? = null
 
     // Multi-touch pointer -> buttonId mapping
     private val activePointers = mutableMapOf<Int, String>()
     private val pressedButtons = mutableSetOf<String>()
     private val svgOutputVisibility = mutableMapOf<String, Boolean>()
+
+    // Tamagotchi Smart 4-corner capacitive LCD touch tracking (pointerId -> pad bitmask)
+    private val activeLcdTouchPointers = mutableMapOf<Int, Int>()
+    private var lastEmittedTouchMask: Int = 0
+
+    // Tamagotchi Paradise SVG zoomDial swipe/tap gesture tracking
+    private var dialPointerId: Int = MotionEvent.INVALID_POINTER_ID
+    private var dialLastTriggerY: Float = 0f
+    private var dialDidSwipe: Boolean = false
+    private var dialActive: Boolean = false
 
     // Viewport zoom & pan state (normalized around fit-center)
     private var userScale = 1f
@@ -430,6 +455,31 @@ class BrickHandheldView(context: Context) : View(context) {
                     canvas.drawRoundRect(expandedHitRect, corner, corner, hitboxStrokePaint)
                 }
             }
+            // Draw subtle highlight around Paradise SVG zoomDial when active or hitboxes visible
+            val dialRect = s.zoomDialBounds
+            if (dialRect != null && !dialRect.isEmpty && (showHitboxes || dialActive)) {
+                val padX = dialRect.width() * 0.12f
+                val padY = dialRect.height() * 0.12f
+                expandedHitRect.set(
+                    dialRect.left - padX,
+                    dialRect.top - padY,
+                    dialRect.right + padX,
+                    dialRect.bottom + padY
+                )
+                val corner = min(expandedHitRect.width(), expandedHitRect.height()) * 0.48f
+                if (dialActive) {
+                    hitboxFillPaint.color = Color.argb(80, 124, 255, 178)
+                    canvas.drawRoundRect(expandedHitRect, corner, corner, hitboxFillPaint)
+                }
+                if (showHitboxes || dialActive) {
+                    hitboxStrokePaint.color = if (dialActive) {
+                        Color.argb(230, 124, 255, 178)
+                    } else {
+                        Color.argb(150, 255, 255, 255)
+                    }
+                    canvas.drawRoundRect(expandedHitRect, corner, corner, hitboxStrokePaint)
+                }
+            }
         }
 
         canvas.restore()
@@ -491,18 +541,77 @@ class BrickHandheldView(context: Context) : View(context) {
         return bestId
     }
 
+    private fun hitTestZoomDial(viewX: Float, viewY: Float): Boolean {
+        val s = scene ?: return false
+        if (fullScreenLcdMode || onDialSwipe == null) return false
+        val dial = s.zoomDialBounds ?: return false
+        if (dial.isEmpty) return false
+        tempPoint[0] = viewX
+        tempPoint[1] = viewY
+        inverseMatrix.mapPoints(tempPoint)
+        val sx = tempPoint[0]
+        val sy = tempPoint[1]
+        val padX = dial.width() * 0.25f
+        val padY = dial.height() * 0.25f
+        return sx >= dial.left - padX &&
+            sx <= dial.right + padX &&
+            sy >= dial.top - padY &&
+            sy <= dial.bottom + padY
+    }
+
+    /**
+     * Maps a touch coordinate onto the Tamagotchi Smart 4-quadrant capacitive LCD:
+     * bit0 = UL, bit1 = UR, bit2 = LL, bit3 = LR, or 0 if outside LCD.
+     */
+    private fun hitTestSmartLcdQuadrant(viewX: Float, viewY: Float): Int {
+        val s = scene ?: return 0
+        if (!isTouchScreenMode) return 0
+        val lcd = s.lcdDisplayBounds
+        if (lcd.isEmpty) return 0
+        tempPoint[0] = viewX
+        tempPoint[1] = viewY
+        inverseMatrix.mapPoints(tempPoint)
+        val sx = tempPoint[0]
+        val sy = tempPoint[1]
+        val padX = lcd.width() * 0.04f
+        val padY = lcd.height() * 0.04f
+        if (sx < lcd.left - padX || sx > lcd.right + padX || sy < lcd.top - padY || sy > lcd.bottom + padY) {
+            return 0
+        }
+        val right = sx >= lcd.centerX()
+        val bottom = sy >= lcd.centerY()
+        return when {
+            !bottom && !right -> 1 // UL
+            !bottom && right -> 2  // UR
+            bottom && !right -> 4  // LL
+            else -> 8              // LR
+        }
+    }
+
+    private fun dispatchSmartTouchMask() {
+        var mask = 0
+        for (bit in activeLcdTouchPointers.values) {
+            mask = mask or bit
+        }
+        if (mask != lastEmittedTouchMask) {
+            lastEmittedTouchMask = mask
+            onTouchMaskChanged?.invoke(mask)
+        }
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val s = scene ?: return false
         computeSceneMatrix(s)
 
-        // Two-finger pinch zoom & pan (only when 2+ pointers are down without hitting faceplate buttons)
-        if (event.pointerCount >= 2) {
+        val dialStepPx = (34f * resources.displayMetrics.density).coerceAtLeast(36f)
+
+        // Two-finger pinch zoom & pan (only when 2+ pointers are down without hitting faceplate buttons or Smart touch)
+        if (event.pointerCount >= 2 && activeLcdTouchPointers.isEmpty() && dialPointerId == MotionEvent.INVALID_POINTER_ID) {
             scaleDetector.onTouchEvent(event)
             val fx = (0 until event.pointerCount).map { event.getX(it) }.average().toFloat()
             val fy = (0 until event.pointerCount).map { event.getY(it) }.average().toFloat()
             when (event.actionMasked) {
                 MotionEvent.ACTION_POINTER_DOWN -> {
-                    // Release any single-finger presses when transitioning to pinch-zoom
                     if (activePointers.isEmpty()) {
                         isPanning = true
                         lastPanFocusX = fx
@@ -530,7 +639,31 @@ class BrickHandheldView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
-                val hit = hitTestFaceplateButton(event.getX(idx), event.getY(idx))
+                val px = event.getX(idx)
+                val py = event.getY(idx)
+
+                // 1. Tamagotchi Smart direct capacitive touchscreen on LCD
+                val smartQuad = hitTestSmartLcdQuadrant(px, py)
+                if (smartQuad != 0) {
+                    isPanning = false
+                    activeLcdTouchPointers[pid] = smartQuad
+                    dispatchSmartTouchMask()
+                    return true
+                }
+
+                // 2. Tamagotchi Paradise SVG zoomDial swipe up (zoom in) / swipe down (zoom out) / tap (press)
+                if (dialPointerId == MotionEvent.INVALID_POINTER_ID && hitTestZoomDial(px, py)) {
+                    isPanning = false
+                    dialPointerId = pid
+                    dialLastTriggerY = py
+                    dialDidSwipe = false
+                    dialActive = true
+                    invalidate()
+                    return true
+                }
+
+                // 3. Direct faceplate SVG buttons
+                val hit = hitTestFaceplateButton(px, py)
                 if (hit != null) {
                     isPanning = false
                     activePointers[pid] = hit
@@ -539,15 +672,52 @@ class BrickHandheldView(context: Context) : View(context) {
                         invalidate()
                     }
                 } else if (event.pointerCount == 1 && userScale > 1.03f) {
-                    // Allow single-finger pan when zoomed in and not pressing a button
                     isPanning = true
-                    lastPanFocusX = event.getX(idx)
-                    lastPanFocusY = event.getY(idx)
+                    lastPanFocusX = px
+                    lastPanFocusY = py
                 }
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (isPanning && event.pointerCount == 1 && activePointers.isEmpty()) {
+                // Update Tamagotchi Smart swipe/drag across LCD quadrants
+                if (activeLcdTouchPointers.isNotEmpty()) {
+                    for (i in 0 until event.pointerCount) {
+                        val pid = event.getPointerId(i)
+                        if (pid in activeLcdTouchPointers) {
+                            val quad = hitTestSmartLcdQuadrant(event.getX(i), event.getY(i))
+                            if (quad != 0) {
+                                activeLcdTouchPointers[pid] = quad
+                            } else {
+                                activeLcdTouchPointers.remove(pid)
+                            }
+                        }
+                    }
+                    dispatchSmartTouchMask()
+                }
+
+                // Update Paradise SVG zoomDial swipe up (Zoom In) / swipe down (Zoom Out)
+                if (dialPointerId != MotionEvent.INVALID_POINTER_ID) {
+                    val dialIdx = event.findPointerIndex(dialPointerId)
+                    if (dialIdx >= 0) {
+                        val curY = event.getY(dialIdx)
+                        val dy = curY - dialLastTriggerY
+                        if (dy <= -dialStepPx) {
+                            // Swipe UP -> Zoom In (+1 -> 5 rapid zoom-in dial steps)
+                            dialDidSwipe = true
+                            dialLastTriggerY = curY
+                            onDialSwipe?.invoke(+1)
+                        } else if (dy >= dialStepPx) {
+                            // Swipe DOWN -> Zoom Out (-1 -> 5 rapid zoom-out dial steps)
+                            dialDidSwipe = true
+                            dialLastTriggerY = curY
+                            onDialSwipe?.invoke(-1)
+                        }
+                    }
+                }
+
+                if (isPanning && event.pointerCount == 1 && activePointers.isEmpty() &&
+                    activeLcdTouchPointers.isEmpty() && dialPointerId == MotionEvent.INVALID_POINTER_ID
+                ) {
                     val x = event.getX(0)
                     val y = event.getY(0)
                     userPanX += (x - lastPanFocusX)
@@ -581,6 +751,24 @@ class BrickHandheldView(context: Context) : View(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
+
+                if (activeLcdTouchPointers.remove(pid) != null) {
+                    dispatchSmartTouchMask()
+                }
+
+                if (pid == dialPointerId) {
+                    val wasSwipe = dialDidSwipe
+                    dialPointerId = MotionEvent.INVALID_POINTER_ID
+                    dialDidSwipe = false
+                    dialActive = false
+                    invalidate()
+                    if (!wasSwipe) {
+                        // Tap on zoom dial -> brief dial button click
+                        onButtonPressed?.invoke("btnDialPress")
+                        postDelayed({ onButtonReleased?.invoke("btnDialPress") }, 90L)
+                    }
+                }
+
                 val oldBtn = activePointers.remove(pid)
                 if (oldBtn != null) {
                     releaseIfUnused(oldBtn)
@@ -595,6 +783,13 @@ class BrickHandheldView(context: Context) : View(context) {
                 val toRelease = pressedButtons.toList()
                 activePointers.clear()
                 pressedButtons.clear()
+                if (activeLcdTouchPointers.isNotEmpty()) {
+                    activeLcdTouchPointers.clear()
+                    dispatchSmartTouchMask()
+                }
+                dialPointerId = MotionEvent.INVALID_POINTER_ID
+                dialDidSwipe = false
+                dialActive = false
                 isPanning = false
                 for (btn in toRelease) {
                     onButtonReleased?.invoke(btn)

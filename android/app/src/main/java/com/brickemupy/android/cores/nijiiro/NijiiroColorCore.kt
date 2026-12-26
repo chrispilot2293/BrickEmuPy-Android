@@ -1450,6 +1450,24 @@ class NijiiroColorCore private constructor(
         m.refreshClock()
     }
 
+    @Volatile
+    private var linkPeer: KotlinColorCore? = null
+
+    override fun setLinkPeer(peer: KotlinColorCore?) {
+        linkPeer = peer
+        machine.sys.irLinkActive = peer != null
+        machine.sys.onIrTxByte = if (peer != null) { b ->
+            linkPeer?.receiveIrBytes(byteArrayOf(b))
+        } else null
+        if (peer == null) {
+            machine.sys.clearIrFifo()
+        }
+    }
+
+    override fun receiveIrBytes(data: ByteArray) {
+        machine.sys.enqueueIrRxBytes(data)
+    }
+
     override fun exportStateBytes(): ByteArray? =
         runCatching { NijiiroSnapshot.exportBytes(machine) }.getOrNull()
 
@@ -1481,6 +1499,7 @@ class NijiiroColorCore private constructor(
     }
 
     override fun destroy() {
+        setLinkPeer(null)
         flushSave(defaultSavPath)
     }
 }

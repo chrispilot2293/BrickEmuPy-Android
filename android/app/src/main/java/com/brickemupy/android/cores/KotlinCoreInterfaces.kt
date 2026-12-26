@@ -137,7 +137,13 @@ interface KotlinColorCore {
     fun attachVdp(vdpBytes: ByteArray?): Boolean = false
     fun hasVdpAttached(): Boolean = false
 
-    /** Virtual peer-to-peer linking (TamaEmu IR / NFC, Paradise UART). */
+    /** Tamagotchi Smart 4-corner capacitive touch bitmask (bit0=UL, bit1=UR, bit2=LL, bit3=LR). */
+    fun setTouchState(touchMask: Int) {}
+
+    /** Optional LCD pixel/background color hint for 4-shade monochrome cores (Tama-Go, Friends). */
+    fun setLcdPalette(activeArgb: Int, bgArgb: Int) {}
+
+    /** Virtual peer-to-peer linking (TamaEmu IR / PN512 NFC BUMP, Friends BUMP, Smart Sound Link, Paradise UART). */
     fun setLinkPeer(peer: KotlinColorCore?) {}
     fun receiveIrBytes(data: ByteArray) {}
     fun receiveNfcPayload(data: ByteArray) {}

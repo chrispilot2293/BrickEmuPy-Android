@@ -22,7 +22,8 @@ class CapybaraColorCore private constructor(
     val edition: CapybaraEdition,
     val bus: MemoryBus,
     private val loadReport: LoadReport,
-    private val isMyLab: Boolean
+    private val isMyLab: Boolean,
+    val isPix: Boolean = false
 ) : KotlinColorCore {
 
     val cpu = CortexM3Cpu()
@@ -30,12 +31,12 @@ class CapybaraColorCore private constructor(
     private val audio = CapybaraAudio()
 
     override val panelWidth: Int
-        get() = periph.display.width
+        get() = if (isPix) 128 else periph.display.width
 
     override val panelHeight: Int
-        get() = periph.display.height
+        get() = if (isPix) 128 else periph.display.height
 
-    override val coreTag: String = "capybara"
+    override val coreTag: String = if (isPix) "sonix-pix" else "capybara"
 
     private var isRunning: Boolean = false
     private var veilleWfiVu: Int = -1
@@ -62,11 +63,25 @@ class CapybaraColorCore private constructor(
         periph.fuses.deviceKey = loadReport.resolvedKey
         bus.flash.freezeReference()
 
-        val tePin = if (isMyLab) 12 else GpioPort.TE_PIN
-        periph.port1.hasPeriodique = true
-        periph.port1.periodiquePin = tePin
-        periph.port1.periodiqueDemi = GpioPort.TE_DEMI_PERIODE
-        periph.display.reset(forMyLab = isMyLab)
+        if (isPix) {
+            bus.extRam = ByteArray(8 shl 20)
+            bus.pixBoard = PixBoard()
+            periph.tic.irq = 4
+            periph.tic.periode = 96_000L // 1 ms tick at 96 MHz
+            periph.display.reset(forMyLab = false)
+            periph.display.width = 128
+            periph.display.height = 128
+            // Pix buttons idle low (read high when pressed)
+            for (pin in 0..2) {
+                periph.port2.appuyer(pin)
+            }
+        } else {
+            val tePin = if (isMyLab) 12 else GpioPort.TE_PIN
+            periph.port1.hasPeriodique = true
+            periph.port1.periodiquePin = tePin
+            periph.port1.periodiqueDemi = GpioPort.TE_DEMI_PERIODE
+            periph.display.reset(forMyLab = isMyLab)
+        }
 
         // Load persistent .sav / .tamasave if present
         if (!savPath.isNullOrBlank()) {
@@ -77,12 +92,12 @@ class CapybaraColorCore private constructor(
         }
 
         // Clear low-battery flag in Paradise save pages so factory dumps boot cleanly
-        if (!isMyLab) {
+        if (!isMyLab && !isPix) {
             remplacerLaPile()
         }
 
         revisionEcrite = bus.flash.revision
-        attenteTeDecalage = AttenteTe.chercher(bus.flash.data)
+        attenteTeDecalage = if (isPix) null else AttenteTe.chercher(bus.flash.data)
         attenteTe = null
 
         cpu.reset(bus, periph)
@@ -95,6 +110,11 @@ class CapybaraColorCore private constructor(
         cpu.reset(bus, periph)
         periph.uart.reinitialiser()
         periph.timers.buzzerRegs.fill(0)
+        bus.pixBoard?.reset()
+        if (isPix) {
+            bus.extRam.fill(0)
+            for (pin in 0..2) periph.port2.appuyer(pin)
+        }
         veilleWfiVu = -1
         synchronized(encoderPhases) {
             encoderPhases.clear()
@@ -146,7 +166,12 @@ class CapybaraColorCore private constructor(
 
         forwardPeerUart()
         audio.finishFrame(cpu.cycles, 1.0f / 60.0f)
-        periph.display.renderArgb8888(outPixels)
+        val pb = bus.pixBoard
+        if (isPix && pb != null) {
+            pb.renderArgb8888(bus.sram.data, bus.extRam, outPixels)
+        } else {
+            periph.display.renderArgb8888(outPixels)
+        }
         return EMPTY_AUDIO_EVENTS
     }
 
@@ -161,6 +186,10 @@ class CapybaraColorCore private constructor(
         minute: Int,
         second: Int
     ) {
+        if (isPix) {
+            bus.pixBoard?.syncClock(year, month, day, hour24, minute, second)
+            return
+        }
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         cal.clear()
         cal.set(year, (month - 1).coerceIn(0, 11), day.coerceIn(1, 31), hour24.coerceIn(0, 23), minute.coerceIn(0, 59), second.coerceIn(0, 59))
@@ -237,6 +266,12 @@ class CapybaraColorCore private constructor(
             cpu.writeState(out)
             bus.writeState(out)
             periph.writeState(out)
+            out.writeBoolean(isPix)
+            if (isPix) {
+                bus.pixBoard?.writeState(out)
+                out.writeInt(bus.extRam.size)
+                out.write(bus.extRam)
+            }
             out.flush()
             baos.toByteArray()
         }.getOrNull()
@@ -258,6 +293,16 @@ class CapybaraColorCore private constructor(
             cpu.readState(inp)
             bus.readState(inp)
             periph.readState(inp)
+            if (inp.available() >= 1) {
+                val savedPix = inp.readBoolean()
+                if (savedPix && isPix) {
+                    bus.pixBoard?.readState(inp)
+                    val extLen = inp.readInt()
+                    if (extLen == bus.extRam.size) {
+                        inp.readFully(bus.extRam)
+                    }
+                }
+            }
             audio.reset(cpu.cycles)
             periph.display.dirty = true
             attenteTe = null
@@ -300,6 +345,14 @@ class CapybaraColorCore private constructor(
     // -------------------------------------------------------------------------
 
     private fun inputPin(id: Int): Int {
+        if (isPix) {
+            return when (id) {
+                BOUTON_A -> 0x20
+                BOUTON_B -> 0x21
+                BOUTON_C -> 0x22
+                else -> 0xFF
+            }
+        }
         if (!isMyLab) return id
         return when (id) {
             BOUTON_A -> 0x1F
@@ -318,13 +371,23 @@ class CapybaraColorCore private constructor(
 
     private fun appuyer(id: Int) {
         val pinId = inputPin(id)
-        if (reveillerParBroche()) return
-        portOf(pinId)?.appuyer(pinId and 0xF)
+        if (pinId == 0xFF) return
+        if (!isPix && reveillerParBroche()) return
+        if (isPix) {
+            portOf(pinId)?.relacher(pinId and 0xF) // Pix buttons are active-high
+        } else {
+            portOf(pinId)?.appuyer(pinId and 0xF)
+        }
     }
 
     private fun relacher(id: Int) {
         val pinId = inputPin(id)
-        portOf(pinId)?.relacher(pinId and 0xF)
+        if (pinId == 0xFF) return
+        if (isPix) {
+            portOf(pinId)?.appuyer(pinId and 0xF) // Pix buttons idle low
+        } else {
+            portOf(pinId)?.relacher(pinId and 0xF)
+        }
     }
 
     private fun enVeilleProfonde(): Boolean =
@@ -469,6 +532,10 @@ class CapybaraColorCore private constructor(
                     executed += maxOf(skipped ushr 1, 1)
                     continue
                 }
+            }
+            val pb = bus.pixBoard
+            if (pb != null && (cpu.cycles and 0x3FFL) < 8L) {
+                pb.tick(cpu.cycles)
             }
             val res = cpu.step(bus, periph)
             if (res >= 0) {
@@ -681,15 +748,17 @@ class CapybaraColorCore private constructor(
         fun create(
             romPath: String,
             savPath: String,
-            onProgress: ((percent: Int, message: String) -> Unit)? = null
+            onProgress: ((percent: Int, message: String) -> Unit)? = null,
+            forcePix: Boolean = false
         ): CapybaraColorCore? =
-            create(romPath, savPath, null, onProgress)
+            create(romPath, savPath, null, onProgress, forcePix)
 
         fun create(
             romPath: String,
             savPath: String,
             deviceKey: Int?,
-            onProgress: ((percent: Int, message: String) -> Unit)? = null
+            onProgress: ((percent: Int, message: String) -> Unit)? = null,
+            forcePix: Boolean = false
         ): CapybaraColorCore? {
             val romFile = File(romPath)
             if (!romFile.isFile || romFile.length() < 8L) return null
@@ -699,7 +768,13 @@ class CapybaraColorCore private constructor(
             val report = FirmwareLoader.loadFlashBytes(bus, romBytes, romPath, deviceKey, onProgress)
             if (!report.bootable) return null
 
-            val isMyLab = SonixLoadTable.startsWith(bus.flash.data, 0x11000, MY_LAB_DRIVER) &&
+            val looksLikePix = forcePix || (
+                !report.encrypted &&
+                    romBytes.size <= (8 shl 20) &&
+                    SonixLoadTable.startsWith(romBytes, 0, SonixLoadTable.MAGICS[0])
+                )
+            val isMyLab = !looksLikePix &&
+                SonixLoadTable.startsWith(bus.flash.data, 0x11000, MY_LAB_DRIVER) &&
                 !SonixLoadTable.startsWith(bus.flash.data, 0x19D100, MY_LAB_EXCLUDE)
             val edition = CapybaraEdition.fromFilename(romPath)
 
@@ -709,7 +784,8 @@ class CapybaraColorCore private constructor(
                 edition = edition,
                 bus = bus,
                 loadReport = report,
-                isMyLab = isMyLab
+                isMyLab = isMyLab,
+                isPix = looksLikePix
             )
             core.finishInit(savPath)
             return core

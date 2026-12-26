@@ -22,10 +22,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 data class DeviceShellOption(
@@ -44,10 +49,22 @@ data class PreparedGameSession(
     val colorSavePath: String? = null
 )
 
+data class ArchiveRomPackResult(
+    val matchedOverrides: Map<String, String>,
+    val extractedFilesCount: Int,
+    val matchedDevicesCount: Int
+)
+
+data class SaveBackupImportResult(
+    val restoredFilesCount: Int,
+    val restoredCustomSessions: List<CustomTamaSession>
+)
+
 /**
  * Discovers bundled BrickEmuPy games, SAF system-folder games, and user-imported .brick / ROM files.
  * Handles case-insensitive asset resolution (e.g. Apollo2in1.bin -> apollo2in1.bin), EEPROM saves,
- * Color Tamagotchi NOR flash saves, custom device shell SVGs, P's VDP pierces, and Wear OS sync bundles.
+ * Color Tamagotchi NOR flash saves, custom device shell SVGs, P's VDP pierces, Archive.org ROM pack
+ * auto-attachment, full Save Backup ZIP export/import, and Wear OS sync bundles.
  */
 class GameRepository(private val context: Context) {
 
@@ -79,6 +96,8 @@ class GameRepository(private val context: Context) {
     )
 
     companion object {
+        const val ARCHIVE_TAMAROMS_URL = "https://archive.org/download/tamaroms/tamaroms.zip"
+
         const val ID_P1_EN = "49236f71-6338-4284-8aa0-93e250739d38"
         const val ID_P1_JP = "5864af73-ddd9-4dcd-a5e7-2fa64a4a6c5a"
         const val ID_P2 = "caf3dcea-a286-493e-a7bb-0072c2cbdc26"
@@ -95,12 +114,17 @@ class GameRepository(private val context: Context) {
         const val ID_HEXAGONTCHI = "c0100002-51c3-4a02-9002-000000000002"
         const val ID_ID = "c0100003-51c3-4a03-9003-000000000003"
         const val ID_ID_MELODY = "c0100004-51c3-4a04-9004-000000000004"
+        const val ID_TAMAGO = "c0400001-6502-4d01-a001-000000000001"
         const val ID_IDL = "c0100005-51c3-4a05-9005-000000000005"
         const val ID_PS = "c0100006-51c3-4a06-9006-000000000006"
+        const val ID_FRIENDS = "c0400002-6502-4d02-a002-000000000002"
         const val ID_4U = "c0100007-51c3-4a07-9007-000000000007"
         const val ID_4U_PLUS = "c0100008-51c3-4a08-9008-000000000008"
+        const val ID_MIX = "c0100009-51c3-4a09-9009-000000000009"
         const val ID_MINI_2017 = "b72ad273-191f-4dec-893c-ef9f7ca14679"
         const val ID_ON_MEETS = "c0200001-926a-4b01-a001-000000000001"
+        const val ID_PIX = "c0300002-c3a0-4c02-b002-000000000002"
+        const val ID_SMART = "c0500001-0502-4e01-a001-000000000001"
         const val ID_PARADISE = "c0300001-c3a0-4c01-b001-000000000001"
 
         private val SHELL_DEFAULTS: Map<String, ShellDefaultSpec> = mapOf(
@@ -118,7 +142,9 @@ class GameRepository(private val context: Context) {
             ID_IDL to ShellDefaultSpec("Green"),
             ID_PS to ShellDefaultSpec("Green"),
             ID_4U to ShellDefaultSpec("Blue", "shells/Tamagotchi_4U_Blue.svg"),
-            ID_4U_PLUS to ShellDefaultSpec("Lime Green", "shells/Tamagotchi_4U_Plus_LimeGreen.svg")
+            ID_4U_PLUS to ShellDefaultSpec("Lime Green", "shells/Tamagotchi_4U_Plus_LimeGreen.svg"),
+            ID_ON_MEETS to ShellDefaultSpec("Magic White", "shells/Tamagotchi_ON_MagicWhite.svg"),
+            ID_PARADISE to ShellDefaultSpec("Pink Land", "shells/ParadisePinkLand.svg")
         )
 
         private val MODEL_GROUPS: Map<String, ModelGroupMeta> = mapOf(
@@ -138,13 +164,18 @@ class GameRepository(private val context: Context) {
             ID_HEXAGONTCHI to ModelGroupMeta(ID_PLUS_COLOR, "Tamagotchi Plus Color", 113, "Jul 2009 • Color", "Hexagontchi (JP)"),
             ID_ID to ModelGroupMeta(ID_ID, "Tamagotchi iD", 115, "Nov 2009 • Color", "Japanese"),
             ID_ID_MELODY to ModelGroupMeta(ID_ID, "Tamagotchi iD", 115, "Jul 2010 • Color", "Lovely / Melody (JP)"),
-            ID_IDL to ModelGroupMeta(ID_IDL, "Tamagotchi iD L", 117, "Mar 2011 • Color", "Japanese"),
-            ID_PS to ModelGroupMeta(ID_PS, "Tamagotchi P's", 118, "Nov 2012 • Color", "Japanese"),
-            ID_4U to ModelGroupMeta(ID_4U, "Tamagotchi 4U", 119, "Sep 2014 • Color", "Japanese"),
-            ID_4U_PLUS to ModelGroupMeta(ID_4U_PLUS, "Tamagotchi 4U+", 120, "Jul 2015 • Color", "Japanese"),
-            ID_MINI_2017 to ModelGroupMeta(ID_MINI_2017, "Tamagotchi Mini 2017", 121, "Oct 2017", "Standard"),
-            ID_ON_MEETS to ModelGroupMeta(ID_ON_MEETS, "Tamagotchi ON / Meets", 122, "Nov 2018 • Color", "Magic (JP)"),
-            ID_PARADISE to ModelGroupMeta(ID_PARADISE, "Tamagotchi Paradise", 123, "Jul 2025 • Color", "Land")
+            ID_TAMAGO to ModelGroupMeta(ID_TAMAGO, "TamaTown Tama-Go", 117, "Aug 2010", "English"),
+            ID_IDL to ModelGroupMeta(ID_IDL, "Tamagotchi iD L", 118, "Mar 2011 • Color", "Japanese"),
+            ID_PS to ModelGroupMeta(ID_PS, "Tamagotchi P's", 119, "Nov 2012 • Color", "Japanese"),
+            ID_FRIENDS to ModelGroupMeta(ID_FRIENDS, "Tamagotchi Friends", 120, "Dec 2013", "Standard"),
+            ID_4U to ModelGroupMeta(ID_4U, "Tamagotchi 4U", 121, "Sep 2014 • Color", "Japanese"),
+            ID_4U_PLUS to ModelGroupMeta(ID_4U_PLUS, "Tamagotchi 4U+", 122, "Jul 2015 • Color", "Japanese"),
+            ID_MIX to ModelGroupMeta(ID_MIX, "Tamagotchi M!x", 123, "Jul 2016 • Color", "Dream V1 (JP)"),
+            ID_MINI_2017 to ModelGroupMeta(ID_MINI_2017, "Tamagotchi Mini 2017", 124, "Oct 2017", "Standard"),
+            ID_ON_MEETS to ModelGroupMeta(ID_ON_MEETS, "Tamagotchi ON / Meets", 125, "Nov 2018 • Color", "Magic (JP)"),
+            ID_PIX to ModelGroupMeta(ID_PIX, "Tamagotchi Pix", 126, "Jul 2021 • Color", "Wave 1"),
+            ID_SMART to ModelGroupMeta(ID_SMART, "Tamagotchi Smart", 127, "Nov 2021 • Color", "Japanese"),
+            ID_PARADISE to ModelGroupMeta(ID_PARADISE, "Tamagotchi Paradise", 128, "Jul 2025 • Color", "Land")
         )
 
         private val BUILTIN_VARIANTS: List<BuiltinVariantSpec> = listOf(
@@ -157,19 +188,19 @@ class GameRepository(private val context: Context) {
             BuiltinVariantSpec(
                 "${ID_PLUS_COLOR}__en", ID_PLUS_COLOR, ID_PLUS_COLOR, "Tamagotchi Plus Color",
                 "English", 113, "Nov 2008 • Color", "White", "shells/TMGC_PlusColor_White.svg", "plus-color",
-                listOf("plus-color-en.bin", "plus_color_en.bin", "tamagotchipluscolor_en.bin")
+                listOf("plus-color-en.bin", "plus_color_en.bin", "tamagotchipluscolor_en.bin", "pluscoloren.bin")
             ),
             BuiltinVariantSpec(
                 "${ID_HEXAGONTCHI}__en", ID_HEXAGONTCHI, ID_PLUS_COLOR, "Tamagotchi Plus Color",
                 "Hexagontchi (EN)", 113, "Jul 2009 • Color", "Hexagontchi", null, "plus-color-hexa",
-                listOf("hexagontchi_en.bin", "plus-color-hexa-en.bin")
+                listOf("hexagontchi_en.bin", "plus-color-hexa-en.bin", "pluscolorhexagonen.bin")
             ),
 
             // iD: Japanese (base), English, Lovely/Melody (JP, base), Lovely/Melody (EN)
             BuiltinVariantSpec(
                 "${ID_ID}__en", ID_ID, ID_ID, "Tamagotchi iD",
                 "English", 115, "Nov 2009 • Color", "Green", null, "id",
-                listOf("tamagotchiid_en.bin", "id_en.bin")
+                listOf("tamagotchiid_en.bin", "id_en.bin", "iden.bin")
             ),
             BuiltinVariantSpec(
                 "${ID_ID_MELODY}__en", ID_ID_MELODY, ID_ID, "Tamagotchi iD",
@@ -177,80 +208,183 @@ class GameRepository(private val context: Context) {
                 listOf("id_melody_en.bin", "lovelymelody_en.bin")
             ),
 
-            // iD L: Japanese (base), English, 15th Anniversary (JP), 15th Anniversary (EN)
+            // iD L: Japanese (base), English, 15th Anniversary (JP/EN), Princess Spacy
             BuiltinVariantSpec(
                 "${ID_IDL}__en", ID_IDL, ID_IDL, "Tamagotchi iD L",
-                "English", 117, "Mar 2011 • Color", "Green", null, "idl",
-                listOf("tamagotchiidl_en.bin", "idl_en.bin", "id_l_en.bin")
+                "English", 118, "Mar 2011 • Color", "Green", null, "idl",
+                listOf("tamagotchiidl_en.bin", "idl_en.bin", "id_l_en.bin", "idle.bin")
             ),
             BuiltinVariantSpec(
                 "${ID_IDL}__15th_jp", ID_IDL, ID_IDL, "Tamagotchi iD L",
-                "15th Anniversary (JP)", 117, "Nov 2011 • Color", "15th Royal Purple",
+                "15th Anniversary (JP)", 118, "Nov 2011 • Color", "15th Royal Purple",
                 "shells/Tamagotchi_iD_L_15th_RoyalPurple.svg", "idl",
-                listOf("idl_15th.bin", "idl_15th_jp.bin", "tamagotchiidl15th.bin")
+                listOf("idl_15th.bin", "idl_15th_jp.bin", "tamagotchiidl15th.bin", "idl15th.bin")
             ),
             BuiltinVariantSpec(
                 "${ID_IDL}__15th_en", ID_IDL, ID_IDL, "Tamagotchi iD L",
-                "15th Anniversary (EN)", 117, "Nov 2011 • Color", "15th Royal Purple",
+                "15th Anniversary (EN)", 118, "Nov 2011 • Color", "15th Royal Purple",
                 "shells/Tamagotchi_iD_L_15th_RoyalPurple.svg", "idl",
                 listOf("idl_15th_en.bin", "tamagotchiidl15th_en.bin")
+            ),
+            BuiltinVariantSpec(
+                "${ID_IDL}__princess_spacy", ID_IDL, ID_IDL, "Tamagotchi iD L",
+                "Princess Spacy", 118, "Mar 2012 • Color", "Princess Spacy",
+                "shells/Tamagotchi_iD_L_PrincessSpacy.svg", "idl",
+                listOf("idlprincessspacey.bin", "idl_princess_spacy.bin", "princessspacy.bin")
             ),
 
             // P's, 4U, 4U+ English variants
             BuiltinVariantSpec(
                 "${ID_PS}__en", ID_PS, ID_PS, "Tamagotchi P's",
-                "English", 118, "Nov 2012 • Color", "Green", null, "ps",
-                listOf("tamagotchips_en.bin", "ps_en.bin")
+                "English", 119, "Nov 2012 • Color", "Green", null, "ps",
+                listOf("tamagotchips_en.bin", "ps_en.bin", "psen.bin")
             ),
             BuiltinVariantSpec(
                 "${ID_4U}__en", ID_4U, ID_4U, "Tamagotchi 4U",
-                "English", 119, "Sep 2014 • Color", "Blue", "shells/Tamagotchi_4U_Blue.svg", "4u-plain",
-                listOf("tamagotchi4u_en.bin", "4u_en.bin")
+                "English", 121, "Sep 2014 • Color", "Blue", "shells/Tamagotchi_4U_Blue.svg", "4u-plain",
+                listOf("tamagotchi4u_en.bin", "4u_en.bin", "4uen.bin")
             ),
             BuiltinVariantSpec(
                 "${ID_4U_PLUS}__en", ID_4U_PLUS, ID_4U_PLUS, "Tamagotchi 4U+",
-                "English", 120, "Jul 2015 • Color", "Lime Green", "shells/Tamagotchi_4U_Plus_LimeGreen.svg", "4u",
-                listOf("tamagotchi4uplus_en.bin", "4uplus_en.bin")
+                "English", 122, "Jul 2015 • Color", "Lime Green", "shells/Tamagotchi_4U_Plus_LimeGreen.svg", "4u",
+                listOf("tamagotchi4uplus_en.bin", "4uplus_en.bin", "4u+en.bin")
             ),
 
+            // Tamagotchi M!x: Dream V1 (base), Dream V2, Spacey, Melody, Sanrio, Gift Version, 20th Anniversary Ver.
+            BuiltinVariantSpec("${ID_MIX}__dream_v2", ID_MIX, ID_MIX, "Tamagotchi M!x", "Dream V2 (JP)", 123, "Jul 2017 • Color", colorDeviceKeyOverride = "mix", romAliases = listOf("m!xdreamv2jp.bin", "mix_dream_v2.bin")),
+            BuiltinVariantSpec("${ID_MIX}__spacey", ID_MIX, ID_MIX, "Tamagotchi M!x", "Spacey (JP)", 123, "Jul 2016 • Color", colorDeviceKeyOverride = "mix", romAliases = listOf("m!xspaceyjp.bin", "mix_spacey.bin")),
+            BuiltinVariantSpec("${ID_MIX}__melody", ID_MIX, ID_MIX, "Tamagotchi M!x", "Melody (JP)", 123, "Jul 2016 • Color", colorDeviceKeyOverride = "mix", romAliases = listOf("m!xmelodyjp.bin", "mix_melody.bin")),
+            BuiltinVariantSpec("${ID_MIX}__sanrio", ID_MIX, ID_MIX, "Tamagotchi M!x", "Sanrio (JP)", 123, "Apr 2017 • Color", colorDeviceKeyOverride = "mix", romAliases = listOf("m!xsanriojp.bin", "mix_sanrio.bin")),
+            BuiltinVariantSpec("${ID_MIX}__gift", ID_MIX, ID_MIX, "Tamagotchi M!x", "Gift Version (JP)", 123, "Nov 2017 • Color", colorDeviceKeyOverride = "mix", romAliases = listOf("m!xgiftjp.bin", "mix_gift.bin")),
+            BuiltinVariantSpec("${ID_MIX}__20th", ID_MIX, ID_MIX, "Tamagotchi M!x", "20th Anniversary Ver.", 123, "Nov 2016 • Color", colorDeviceKeyOverride = "mix", romAliases = listOf("m!x20thjp.bin", "mix_20th.bin")),
+
             // ON / Meets: Magic (JP base + EN), Fairy, Fantasy, Pastel, Sanrio, Sweets (JP & EN), Wonder Garden (EN only)
-            BuiltinVariantSpec("${ID_ON_MEETS}__magic_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Magic (EN)", 122, "Nov 2018 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("on_magic.bin", "meets_magic_en.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__fairy_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fairy (JP)", 122, "Nov 2018 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_fairy.bin", "meets_fairy_jp.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__fairy_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fairy (EN)", 122, "Nov 2018 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("on_fairy.bin", "meets_fairy_en.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__fantasy_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fantasy (JP)", 122, "Jul 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_fantasy.bin", "meets_fantasy_jp.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__fantasy_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fantasy (EN)", 122, "Jul 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_fantasy_en.bin", "on_fantasy.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__pastel_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Pastel (JP)", 122, "Mar 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_pastel.bin", "meets_pastel_jp.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__pastel_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Pastel (EN)", 122, "Mar 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_pastel_en.bin", "on_pastel.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__sanrio_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sanrio (JP)", 122, "Jun 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_sanrio.bin", "meets_sanrio_jp.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__sanrio_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sanrio (EN)", 122, "Jun 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_sanrio_en.bin", "on_sanrio.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__sweets_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sweets (JP)", 122, "Nov 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_sweets.bin", "meets_sweets_jp.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__sweets_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sweets (EN)", 122, "Nov 2019 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("meets_sweets_en.bin", "on_sweets.bin")),
-            BuiltinVariantSpec("${ID_ON_MEETS}__wondergarden_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Wonder Garden (EN)", 122, "Jul 2020 • Color", colorDeviceKeyOverride = "on_meets", romAliases = listOf("on_wondergarden.bin", "wondergarden.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__magic_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Magic (EN)", 125, "Nov 2018 • Color", "Magic White", "shells/Tamagotchi_ON_MagicWhite.svg", "on_meets", listOf("onmagicen.bin", "meetsmagicen.bin", "on_magic.bin", "meets_magic_en.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__fairy_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fairy (JP)", 125, "Nov 2018 • Color", "Fairy Pink", "shells/Tamagotchi_ON_FairyPink.svg", "on_meets", listOf("meetsfairyjp.bin", "meets_fairy.bin", "meets_fairy_jp.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__fairy_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fairy (EN)", 125, "Nov 2018 • Color", "Fairy Blue", "shells/Tamagotchi_ON_FairyBlue.svg", "on_meets", listOf("onfairyen.bin", "on_fairy.bin", "meets_fairy_en.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__fantasy_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fantasy (JP)", 125, "Jul 2019 • Color", "Wonder Garden Lavender", "shells/Tamagotchi_ON_WonderGardenLavender.svg", "on_meets", listOf("meetsfantasyjp.bin", "meets_fantasy.bin", "meets_fantasy_jp.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__fantasy_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Fantasy (EN)", 125, "Jul 2019 • Color", "Wonder Garden Turquoise", "shells/Tamagotchi_ON_WonderGardenTurquoise.svg", "on_meets", listOf("meetsfantasyenglish.bin", "meets_fantasy_en.bin", "on_fantasy.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__pastel_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Pastel (JP)", 125, "Mar 2019 • Color", "Magic White", "shells/Tamagotchi_ON_MagicWhite.svg", "on_meets", listOf("meetspasteljp.bin", "meets_pastel.bin", "meets_pastel_jp.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__pastel_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Pastel (EN)", 125, "Mar 2019 • Color", "Magic White", "shells/Tamagotchi_ON_MagicWhite.svg", "on_meets", listOf("meetspastelen.bin", "meets_pastel_en.bin", "on_pastel.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__sanrio_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sanrio (JP)", 125, "Jun 2019 • Color", "Fairy Pink", "shells/Tamagotchi_ON_FairyPink.svg", "on_meets", listOf("meetssanriojp.bin", "meets_sanrio.bin", "meets_sanrio_jp.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__sanrio_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sanrio (EN)", 125, "Jun 2019 • Color", "Fairy Pink", "shells/Tamagotchi_ON_FairyPink.svg", "on_meets", listOf("meetssanrioen.bin", "meets_sanrio_en.bin", "on_sanrio.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__sweets_jp", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sweets (JP)", 125, "Nov 2019 • Color", "Magic Green", "shells/Tamagotchi_ON_MagicGreen.svg", "on_meets", listOf("meetssweetsjp.bin", "meets_sweets.bin", "meets_sweets_jp.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__sweets_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Sweets (EN)", 125, "Nov 2019 • Color", "Magic Green", "shells/Tamagotchi_ON_MagicGreen.svg", "on_meets", listOf("meetssweetsen.bin", "meets_sweets_en.bin", "on_sweets.bin")),
+            BuiltinVariantSpec("${ID_ON_MEETS}__wondergarden_en", ID_ON_MEETS, ID_ON_MEETS, "Tamagotchi ON / Meets", "Wonder Garden (EN)", 125, "Jul 2020 • Color", "Wonder Garden Lavender", "shells/Tamagotchi_ON_WonderGardenLavender.svg", "on_meets", listOf("onwondergardenen.bin", "on_wondergarden.bin", "wondergarden.bin")),
+
+            // Tamagotchi Pix: Wave 1 (base), Wave 2, Party
+            BuiltinVariantSpec("${ID_PIX}__wave2", ID_PIX, ID_PIX, "Tamagotchi Pix", "Wave 2", 126, "Dec 2021 • Color", colorDeviceKeyOverride = "pix", romAliases = listOf("pixwave2.bin", "pix_wave2.bin")),
+            BuiltinVariantSpec("${ID_PIX}__party", ID_PIX, ID_PIX, "Tamagotchi Pix", "Party", 126, "Jun 2022 • Color", colorDeviceKeyOverride = "pix", romAliases = listOf("pixparty.bin", "pix_party.bin")),
+
+            // Tamagotchi Smart: Japanese (base), English, NiziU Ver.
+            BuiltinVariantSpec("${ID_SMART}__en", ID_SMART, ID_SMART, "Tamagotchi Smart", "English", 127, "Nov 2021 • Color", colorDeviceKeyOverride = "smart", romAliases = listOf("smarten.bin", "smart_en.bin")),
+            BuiltinVariantSpec("${ID_SMART}__niziu", ID_SMART, ID_SMART, "Tamagotchi Smart", "NiziU Ver.", 127, "Nov 2021 • Color", colorDeviceKeyOverride = "smart", romAliases = listOf("smartniziu.bin", "smart_niziu.bin")),
 
             // Paradise: Land (base), Water, Sky, Jade Forest, Tropical, Glacier, Neon Planets
-            BuiltinVariantSpec("${ID_PARADISE}__water", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Water", 123, "Jul 2025 • Color", colorDeviceKeyOverride = "paradise", romAliases = listOf("paradise_water.bin", "tamagotchiparadise_water.bin")),
-            BuiltinVariantSpec("${ID_PARADISE}__sky", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Sky", 123, "Jul 2025 • Color", colorDeviceKeyOverride = "paradise", romAliases = listOf("paradise_sky.bin", "tamagotchiparadise_sky.bin")),
-            BuiltinVariantSpec("${ID_PARADISE}__jade_forest", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Jade Forest", 123, "Jul 2025 • Color", colorDeviceKeyOverride = "paradise", romAliases = listOf("paradise_jade_forest.bin", "paradise_jadeforest.bin")),
-            BuiltinVariantSpec("${ID_PARADISE}__tropical", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Tropical", 123, "Jul 2025 • Color", colorDeviceKeyOverride = "paradise", romAliases = listOf("paradise_tropical.bin")),
-            BuiltinVariantSpec("${ID_PARADISE}__glacier", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Glacier", 123, "Jul 2025 • Color", colorDeviceKeyOverride = "paradise", romAliases = listOf("paradise_glacier.bin")),
-            BuiltinVariantSpec("${ID_PARADISE}__neon_planets", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Neon Planets", 123, "Jul 2025 • Color", colorDeviceKeyOverride = "paradise", romAliases = listOf("paradise_neon_planets.bin", "paradise_neonplanets.bin"))
+            BuiltinVariantSpec("${ID_PARADISE}__water", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Water", 128, "Jul 2025 • Color", "Purple Sky", "shells/ParadisePurpleSky.svg", "paradise", listOf("paradisewater.bin", "paradise_water.bin", "tamagotchiparadise_water.bin")),
+            BuiltinVariantSpec("${ID_PARADISE}__sky", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Sky", 128, "Jul 2025 • Color", "Purple Sky", "shells/ParadisePurpleSky.svg", "paradise", listOf("paradisesky.bin", "paradise_sky.bin", "tamagotchiparadise_sky.bin")),
+            BuiltinVariantSpec("${ID_PARADISE}__jade_forest", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Jade Forest", 128, "Jul 2025 • Color", "Jade Forest", "shells/ParadiseJadeForest.svg", "paradise", listOf("paradisejadeforest.bin", "paradise_jade_forest.bin", "paradise_jadeforest.bin")),
+            BuiltinVariantSpec("${ID_PARADISE}__tropical", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Tropical", 128, "Jul 2025 • Color", "Orange Tropics", "shells/ParadiseOrangeTropics.svg", "paradise", listOf("paradisetropical.bin", "paradise_tropical.bin")),
+            BuiltinVariantSpec("${ID_PARADISE}__glacier", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Glacier", 128, "Jul 2025 • Color", "White Glacier", "shells/ParadiseWhiteGalcier.svg", "paradise", listOf("paradiseglacier.bin", "paradise_glacier.bin")),
+            BuiltinVariantSpec("${ID_PARADISE}__neon_planets", ID_PARADISE, ID_PARADISE, "Tamagotchi Paradise", "Neon Planets", 128, "Jul 2025 • Color", "Neon Planets", "shells/ParadiseNeonPlanets.svg", "paradise", listOf("paradiseneonplanets.bin", "paradise_neon_planets.bin", "paradise_neonplanets.bin"))
         )
 
         private val VARIANT_ROM_ALIASES: Map<String, List<String>> =
             BUILTIN_VARIANTS.associate { it.variantId to it.romAliases }
 
         private val COLOR_ROM_ALIASES: Map<String, List<String>> = mapOf(
-            "plus-color" to listOf("tamagotchipluscolor.bin", "plus-color.bin", "plus_color.bin", "pluscolor.bin", "tmgc+c.bin", "tmgc_plus_color.bin"),
+            "plus-color" to listOf("tamagotchipluscolor.bin", "pluscolorjp.bin", "plus-color.bin", "plus_color.bin", "pluscolor.bin", "tmgc+c.bin", "tmgc_plus_color.bin"),
             "plus-color-hexa" to listOf("tamagotchipluscolorhexagontchi.bin", "plus-color-hexa.bin", "hexagontchi.bin", "hexa.bin"),
-            "id" to listOf("tamagotchiid.bin", "id.bin", "tamagotchi_id.bin"),
-            "id-melody" to listOf("tamagotchiidmelody.bin", "id-melody.bin", "id_melody.bin", "idmelody.bin", "lovelymelody.bin"),
-            "idl" to listOf("tamagotchiidl.bin", "idl.bin", "id_l.bin", "tamagotchi_idl.bin", "tamagotchi_id_l.bin"),
-            "ps" to listOf("tamagotchips.bin", "ps.bin", "tamagotchi_ps.bin", "p's.bin"),
-            "4u-plain" to listOf("tamagotchi4u.bin", "4u-plain.bin", "4u.bin", "tamagotchi_4u.bin"),
-            "4u" to listOf("tamagotchi4uplus.bin", "4uplus.bin", "4u+.bin", "4u_plus.bin", "tamagotchi_4u_plus.bin", "tamagotchi_4u+.bin"),
-            "on_meets" to listOf("tamagotchion.bin", "tamagotchimeets.bin", "on_fairy.bin", "on_magic.bin", "on_wondergarden.bin", "meets_fairy.bin", "meets_magical.bin", "meets_pastel.bin", "meets_sanrio.bin", "meets_sweets.bin", "meets_fantasy.bin"),
-            "paradise" to listOf("tamagotchiparadise.bin", "paradise.bin", "paradise_land.bin", "paradise_water.bin", "paradise_sky.bin", "tamagotchi_paradise.bin")
+            "id" to listOf("tamagotchiid.bin", "idjp.bin", "id.bin", "tamagotchi_id.bin"),
+            "id-melody" to listOf("tamagotchiidmelody.bin", "idlovemelo.bin", "id-melody.bin", "id_melody.bin", "idmelody.bin", "lovelymelody.bin"),
+            "tamago" to listOf("tamatown-tama-go.bin", "tamagotchitamago.bin", "tamago.bin", "tama-go.bin"),
+            "idl" to listOf("tamagotchiidl.bin", "idljp.bin", "idl.bin", "id_l.bin", "tamagotchi_idl.bin", "tamagotchi_id_l.bin"),
+            "ps" to listOf("tamagotchips.bin", "psjp.bin", "ps.bin", "tamagotchi_ps.bin", "p's.bin"),
+            "friends" to listOf("tamagotchifriends.bin", "friends.bin", "tamagotchi_friends.bin"),
+            "4u-plain" to listOf("tamagotchi4u.bin", "4ujp.bin", "4u-plain.bin", "4u.bin", "tamagotchi_4u.bin"),
+            "4u" to listOf("tamagotchi4uplus.bin", "4u+jp.bin", "4uplus.bin", "4u+.bin", "4u_plus.bin", "tamagotchi_4u_plus.bin", "tamagotchi_4u+.bin"),
+            "mix" to listOf("m!xdreamv1jp.bin", "tamagotchimix.bin", "mix.bin", "mix_dream_v1.bin"),
+            "on_meets" to listOf("meetsmagicjp.bin", "tamagotchion.bin", "tamagotchimeets.bin", "on_fairy.bin", "on_magic.bin", "on_wondergarden.bin", "meets_fairy.bin", "meets_magical.bin", "meets_pastel.bin", "meets_sanrio.bin", "meets_sweets.bin", "meets_fantasy.bin"),
+            "pix" to listOf("pixwave1.bin", "tamagotchipix.bin", "pix.bin", "pix_wave1.bin"),
+            "smart" to listOf("smartjp.bin", "tamagotchismart.bin", "smart.bin"),
+            "paradise" to listOf("paradiseland.bin", "tamagotchiparadise.bin", "paradise.bin", "paradise_land.bin", "paradise_water.bin", "paradise_sky.bin", "tamagotchi_paradise.bin")
         )
+
+        /**
+         * Exact mapping from Archive.org `tamaroms.zip` lowercase filename -> Emugotchi gameId(s).
+         * Every single ROM in `https://archive.org/download/tamaroms/tamaroms.zip` maps deterministically
+         * to its exact device/variant entry!
+         */
+        fun matchArchiveRomFilename(fileName: String): List<String> {
+            val base = fileName.substringAfterLast('/').substringAfterLast('\\').trim().lowercase()
+            return when (base) {
+                "p1jp.bin" -> listOf(ID_P1_JP)
+                "p1.bin" -> listOf(ID_P1_EN)
+                "p2jp.bin" -> listOf("${ID_P2}__jp", ID_P2)
+                "mothrajp.bin" -> listOf(ID_MOTHRA)
+                "angeljp.bin" -> listOf(ID_ANGEL)
+                "genjintchjp.bin" -> listOf(ID_GENJINTCH)
+                "morinojp.bin" -> listOf(ID_MORINO)
+                "uminojp.bin" -> listOf(ID_UMINO)
+                "yasashiijp.bin" -> listOf(ID_YASASHII)
+                "connectionv3en.bin" -> listOf(ID_V3_EU, ID_V3_US)
+                "uratamajp.bin" -> listOf(ID_URATAMA)
+                "tamagotchimini2017.bin" -> listOf(ID_MINI_2017)
+                "tamatown-tama-go.bin" -> listOf(ID_TAMAGO)
+                "tamagotchifriends.bin" -> listOf(ID_FRIENDS)
+                "pluscolorjp.bin" -> listOf(ID_PLUS_COLOR)
+                "pluscoloren.bin" -> listOf("${ID_PLUS_COLOR}__en")
+                "pluscolorhexagonen.bin" -> listOf("${ID_HEXAGONTCHI}__en", ID_HEXAGONTCHI)
+                "idjp.bin" -> listOf(ID_ID)
+                "iden.bin" -> listOf("${ID_ID}__en")
+                "idlovemelo.bin" -> listOf(ID_ID_MELODY)
+                "idljp.bin" -> listOf(ID_IDL)
+                "idle.bin" -> listOf("${ID_IDL}__en")
+                "idl15th.bin" -> listOf("${ID_IDL}__15th_jp")
+                "idlprincessspacey.bin" -> listOf("${ID_IDL}__princess_spacy")
+                "psjp.bin" -> listOf(ID_PS)
+                "psen.bin" -> listOf("${ID_PS}__en")
+                "4ujp.bin" -> listOf(ID_4U)
+                "4uen.bin" -> listOf("${ID_4U}__en")
+                "4u+jp.bin" -> listOf(ID_4U_PLUS)
+                "4u+en.bin" -> listOf("${ID_4U_PLUS}__en")
+                "m!xdreamv1jp.bin" -> listOf(ID_MIX)
+                "m!xdreamv2jp.bin" -> listOf("${ID_MIX}__dream_v2")
+                "m!xspaceyjp.bin" -> listOf("${ID_MIX}__spacey")
+                "m!xmelodyjp.bin" -> listOf("${ID_MIX}__melody")
+                "m!xsanriojp.bin" -> listOf("${ID_MIX}__sanrio")
+                "m!xgiftjp.bin" -> listOf("${ID_MIX}__gift")
+                "m!x20thjp.bin" -> listOf("${ID_MIX}__20th")
+                "meetsmagicjp.bin" -> listOf(ID_ON_MEETS)
+                "onmagicen.bin" -> listOf("${ID_ON_MEETS}__magic_en")
+                "meetsmagicen.bin" -> listOf("${ID_ON_MEETS}__magic_en")
+                "meetsfairyjp.bin" -> listOf("${ID_ON_MEETS}__fairy_jp")
+                "onfairyen.bin" -> listOf("${ID_ON_MEETS}__fairy_en")
+                "meetsfantasyjp.bin" -> listOf("${ID_ON_MEETS}__fantasy_jp")
+                "meetsfantasyenglish.bin" -> listOf("${ID_ON_MEETS}__fantasy_en")
+                "meetspasteljp.bin" -> listOf("${ID_ON_MEETS}__pastel_jp")
+                "meetspastelen.bin" -> listOf("${ID_ON_MEETS}__pastel_en")
+                "meetssanriojp.bin" -> listOf("${ID_ON_MEETS}__sanrio_jp")
+                "meetssanrioen.bin" -> listOf("${ID_ON_MEETS}__sanrio_en")
+                "meetssweetsjp.bin" -> listOf("${ID_ON_MEETS}__sweets_jp")
+                "meetssweetsen.bin" -> listOf("${ID_ON_MEETS}__sweets_en")
+                "onwondergardenen.bin" -> listOf("${ID_ON_MEETS}__wondergarden_en")
+                "pixwave1.bin" -> listOf(ID_PIX)
+                "pixwave2.bin" -> listOf("${ID_PIX}__wave2")
+                "pixparty.bin" -> listOf("${ID_PIX}__party")
+                "smartjp.bin" -> listOf(ID_SMART)
+                "smarten.bin" -> listOf("${ID_SMART}__en")
+                "smartniziu.bin" -> listOf("${ID_SMART}__niziu")
+                "paradiseland.bin" -> listOf(ID_PARADISE)
+                "paradisewater.bin" -> listOf("${ID_PARADISE}__water")
+                "paradisesky.bin" -> listOf("${ID_PARADISE}__sky")
+                "paradisejadeforest.bin" -> listOf("${ID_PARADISE}__jade_forest")
+                "paradisetropical.bin" -> listOf("${ID_PARADISE}__tropical")
+                "paradiseglacier.bin" -> listOf("${ID_PARADISE}__glacier")
+                "paradiseneonplanets.bin" -> listOf("${ID_PARADISE}__neon_planets")
+                else -> emptyList()
+            }
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -1080,6 +1214,229 @@ class GameRepository(private val context: Context) {
             }
         }
         baos.toByteArray()
+    }
+
+    /**
+     * Downloads the Tamagotchi ROM pack from Archive.org (`tamaroms.zip`), unzips all ROM dumps into
+     * `user_roms/archive_pack/`, and maps every matched ROM file to its exact Emugotchi device/variant ID.
+     */
+    suspend fun downloadAndInstallArchiveRomPack(
+        url: String = ARCHIVE_TAMAROMS_URL,
+        onProgress: (percent: Int, message: String) -> Unit
+    ): ArchiveRomPackResult = withContext(Dispatchers.IO) {
+        val packDir = File(userRomsDir, "archive_pack").apply { mkdirs() }
+        val tmpZip = File(context.cacheDir, "tamaroms_download.zip")
+
+        onProgress(2, "Connecting to Archive.org…")
+        var currentUrl = url
+        var conn: HttpURLConnection? = null
+        var redirects = 0
+        while (redirects < 6) {
+            val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 25_000
+                readTimeout = 45_000
+                setRequestProperty("User-Agent", "Emugotchi/3.5.0 (Android)")
+            }
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location")
+                c.disconnect()
+                if (loc.isNullOrBlank()) throw IllegalStateException("Redirect missing Location header")
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                redirects++
+            } else if (code in 200..299) {
+                conn = c
+                break
+            } else {
+                c.disconnect()
+                throw IllegalStateException("Archive.org returned HTTP $code")
+            }
+        }
+        val activeConn = conn ?: throw IllegalStateException("Too many redirects downloading ROM pack")
+
+        try {
+            val totalBytes = activeConn.contentLengthLong
+            var downloaded = 0L
+            val buf = ByteArray(32 * 1024)
+            BufferedInputStream(activeConn.inputStream).use { inp ->
+                FileOutputStream(tmpZip).use { out ->
+                    var lastPct = -1
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        downloaded += n
+                        val pct = if (totalBytes > 0L) {
+                            ((downloaded * 75L) / totalBytes).toInt().coerceIn(3, 75)
+                        } else {
+                            (10 + ((downloaded / (1024L * 1024L)).toInt() % 60)).coerceAtMost(74)
+                        }
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            val mbDone = downloaded / (1024.0 * 1024.0)
+                            val mbTot = if (totalBytes > 0L) totalBytes / (1024.0 * 1024.0) else 85.3
+                            onProgress(pct, String.format("Downloading ROM pack (%.1f / %.1f MB)…", mbDone, mbTot))
+                        }
+                    }
+                }
+            }
+        } finally {
+            activeConn.disconnect()
+        }
+
+        onProgress(78, "Unzipping and attaching ROMs to devices…")
+        val overrides = LinkedHashMap<String, String>()
+        var extracted = 0
+        val copyBuf = ByteArray(32 * 1024)
+        ZipInputStream(BufferedInputStream(tmpZip.inputStream())).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val baseName = entry.name.substringAfterLast('/').substringAfterLast('\\').trim()
+                    if (baseName.isNotEmpty() && !baseName.startsWith(".")) {
+                        val outFile = File(packDir, baseName)
+                        FileOutputStream(outFile).use { fos ->
+                            while (true) {
+                                val r = zis.read(copyBuf)
+                                if (r <= 0) break
+                                fos.write(copyBuf, 0, r)
+                            }
+                        }
+                        extracted++
+                        val targets = matchArchiveRomFilename(baseName)
+                        for (gameId in targets) {
+                            // Prefer ONMagicEN.bin over MeetsMagicEN.bin if both exist
+                            val lower = baseName.lowercase()
+                            if (gameId == "${ID_ON_MEETS}__magic_en" && overrides.containsKey(gameId) && lower == "meetsmagicen.bin") {
+                                continue
+                            }
+                            overrides[gameId] = outFile.absolutePath
+                        }
+                        val pct = (78 + (extracted.coerceAtMost(66) * 20) / 66).coerceAtMost(98)
+                        onProgress(pct, "Attached $extracted ROMs…")
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        runCatching { tmpZip.delete() }
+        onProgress(100, "Installed $extracted ROMs across ${overrides.size} devices!")
+        ArchiveRomPackResult(
+            matchedOverrides = overrides,
+            extractedFilesCount = extracted,
+            matchedDevicesCount = overrides.size
+        )
+    }
+
+    /**
+     * Exports ALL save states (`states/`), EEPROM saves (`saves/`), Color/T7/Smart/Paradise flash
+     * saves (`tamaemu_saves/`), VRAM snapshots (`vram_snapshots/`), and custom multi-sessions
+     * (`custom_sessions.json`) into a single portable ZIP archive via SAF.
+     */
+    suspend fun exportAllSavesZip(
+        targetUri: Uri,
+        prefs: AppPreferencesState
+    ): Int = withContext(Dispatchers.IO) {
+        val os = context.contentResolver.openOutputStream(targetUri)
+            ?: throw IllegalStateException("Could not open backup destination for writing")
+        var count = 0
+        os.use { rawOut ->
+            ZipOutputStream(rawOut).use { zos ->
+                fun addDir(dir: File, prefix: String) {
+                    dir.listFiles()?.forEach { f ->
+                        if (f.isFile && f.length() > 0L) {
+                            zos.putNextEntry(ZipEntry("$prefix/${f.name}"))
+                            f.inputStream().use { it.copyTo(zos) }
+                            zos.closeEntry()
+                            count++
+                        }
+                    }
+                }
+                addDir(statesDir, "states")
+                addDir(savesDir, "saves")
+                addDir(tamaSavesDir, "tamaemu_saves")
+                addDir(vramDir, "vram_snapshots")
+
+                val metaJson = buildJsonObject {
+                    put("app", JsonPrimitive("Emugotchi"))
+                    put("version", JsonPrimitive("3.5.0"))
+                    put("exportedAtMs", JsonPrimitive(System.currentTimeMillis()))
+                    put("filesCount", JsonPrimitive(count))
+                }.toString()
+                zos.putNextEntry(ZipEntry("backup_meta.json"))
+                zos.write(metaJson.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                if (prefs.customSessions.isNotEmpty()) {
+                    zos.putNextEntry(ZipEntry("custom_sessions.json"))
+                    zos.write(json.encodeToString(prefs.customSessions).toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+            }
+        }
+        count
+    }
+
+    /**
+     * Restores save states, EEPROMs, Color flash saves, VRAM snapshots, and custom sessions from an
+     * Emugotchi save backup ZIP archive (safe against path traversal).
+     */
+    suspend fun importAllSavesZip(sourceUri: Uri): SaveBackupImportResult = withContext(Dispatchers.IO) {
+        val ins = context.contentResolver.openInputStream(sourceUri)
+            ?: throw IllegalStateException("Could not open save backup file")
+        var restored = 0
+        var sessions: List<CustomTamaSession> = emptyList()
+        ins.use { rawIn ->
+            ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val name = entry.name.replace('\\', '/').trimStart('/')
+                    if (!entry.isDirectory && !name.contains("..")) {
+                        when {
+                            name == "custom_sessions.json" -> {
+                                val text = zis.readBytes().toString(Charsets.UTF_8)
+                                sessions = runCatching {
+                                    json.decodeFromString<List<CustomTamaSession>>(text)
+                                }.getOrDefault(emptyList())
+                            }
+                            name.startsWith("states/") -> {
+                                val fn = name.substringAfter("states/").substringAfterLast('/')
+                                if (fn.isNotBlank()) {
+                                    File(statesDir, fn).writeBytes(zis.readBytes())
+                                    restored++
+                                }
+                            }
+                            name.startsWith("saves/") -> {
+                                val fn = name.substringAfter("saves/").substringAfterLast('/')
+                                if (fn.isNotBlank()) {
+                                    File(savesDir, fn).writeBytes(zis.readBytes())
+                                    restored++
+                                }
+                            }
+                            name.startsWith("tamaemu_saves/") -> {
+                                val fn = name.substringAfter("tamaemu_saves/").substringAfterLast('/')
+                                if (fn.isNotBlank()) {
+                                    File(tamaSavesDir, fn).writeBytes(zis.readBytes())
+                                    restored++
+                                }
+                            }
+                            name.startsWith("vram_snapshots/") -> {
+                                val fn = name.substringAfter("vram_snapshots/").substringAfterLast('/')
+                                if (fn.isNotBlank()) {
+                                    File(vramDir, fn).writeBytes(zis.readBytes())
+                                    restored++
+                                }
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+        SaveBackupImportResult(restoredFilesCount = restored, restoredCustomSessions = sessions)
     }
 }
 

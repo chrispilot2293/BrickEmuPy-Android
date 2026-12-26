@@ -1,0 +1,21 @@
+{
+    "id": "c0500001-0502-4e01-a001-000000000001",
+    "core": "UNSP_SMART",
+    "clock": 24000000,
+    "face_path": "./assets/TamagotchiSmart.svg",
+    "credits": "Tamagotchi Smart u'nSP 2.0 + GPL951 Kotlin core ported from TryTheSauceBoss/tamagotchi-libretro",
+    "mask_options": {
+        "rom_path": "./assets/TamagotchiSmart.bin",
+        "tamaemu_device": "smart"
+    },
+    "buttons": {
+        "btnHome": {
+            "hot_keys": [83, 32]
+        }
+    },
+    "display": {
+        "motion_blur": 0.0,
+        "ghost_segments": 0.0,
+        "shadow": 0
+    }
+}
